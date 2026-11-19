@@ -1,0 +1,10 @@
+{
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "ScessaAI",
+        "supportEmail": "odouleai.ind@gmail.com"
+      }
+    }
+  }
+}
