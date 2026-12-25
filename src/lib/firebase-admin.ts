@@ -16,18 +16,41 @@ function initializeFirebaseAdmin() {
     return existingApps[0];
   }
 
-  const credentialsPath =
-    process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  let serviceAccount: Record<string, any>;
 
-  if (!credentialsPath) {
-    throw new Error(
-      "GOOGLE_APPLICATION_CREDENTIALS is not configured."
-    );
+  // Vercel / production: read credentials from environment variable.
+  const serviceAccountJson =
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+
+  if (serviceAccountJson) {
+    try {
+      serviceAccount = JSON.parse(serviceAccountJson);
+    } catch {
+      throw new Error(
+        "FIREBASE_SERVICE_ACCOUNT_JSON contains invalid JSON."
+      );
+    }
+  } else {
+    // Local development: read credentials from the JSON file path.
+    const credentialsPath =
+      process.env.GOOGLE_APPLICATION_CREDENTIALS;
+
+    if (!credentialsPath) {
+      throw new Error(
+        "Firebase Admin credentials are not configured."
+      );
+    }
+
+    try {
+      serviceAccount = JSON.parse(
+        readFileSync(credentialsPath, "utf8")
+      );
+    } catch {
+      throw new Error(
+        "Unable to read or parse Firebase service account JSON."
+      );
+    }
   }
-
-  const serviceAccount = JSON.parse(
-    readFileSync(credentialsPath, "utf8")
-  );
 
   if (
     !serviceAccount.project_id ||
@@ -50,7 +73,11 @@ function initializeFirebaseAdmin() {
   }
 
   return initializeApp({
-    credential: cert(serviceAccount),
+    credential: cert({
+      projectId: serviceAccount.project_id,
+      clientEmail: serviceAccount.client_email,
+      privateKey: serviceAccount.private_key,
+    }),
     projectId,
   });
 }
