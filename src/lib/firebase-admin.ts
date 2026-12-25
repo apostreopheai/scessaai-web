@@ -9,6 +9,18 @@ import {
 
 import { getAuth } from "firebase-admin/auth";
 
+function parseServiceAccount(
+  json: string
+): Record<string, any> {
+  try {
+    return JSON.parse(json);
+  } catch {
+    throw new Error(
+      "Firebase service account credentials contain invalid JSON."
+    );
+  }
+}
+
 function initializeFirebaseAdmin() {
   const existingApps = getApps();
 
@@ -18,20 +30,22 @@ function initializeFirebaseAdmin() {
 
   let serviceAccount: Record<string, any>;
 
-  // Vercel / production: read credentials from environment variable.
-  const serviceAccountJson =
+  const base64Credentials =
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON_BASE64;
+
+  const jsonCredentials =
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
 
-  if (serviceAccountJson) {
-    try {
-      serviceAccount = JSON.parse(serviceAccountJson);
-    } catch {
-      throw new Error(
-        "FIREBASE_SERVICE_ACCOUNT_JSON contains invalid JSON."
-      );
-    }
+  if (base64Credentials) {
+    const decodedJson = Buffer.from(
+      base64Credentials.trim(),
+      "base64"
+    ).toString("utf8");
+
+    serviceAccount = parseServiceAccount(decodedJson);
+  } else if (jsonCredentials) {
+    serviceAccount = parseServiceAccount(jsonCredentials);
   } else {
-    // Local development: read credentials from the JSON file path.
     const credentialsPath =
       process.env.GOOGLE_APPLICATION_CREDENTIALS;
 
@@ -42,12 +56,12 @@ function initializeFirebaseAdmin() {
     }
 
     try {
-      serviceAccount = JSON.parse(
+      serviceAccount = parseServiceAccount(
         readFileSync(credentialsPath, "utf8")
       );
     } catch {
       throw new Error(
-        "Unable to read or parse Firebase service account JSON."
+        "Unable to read Firebase service account credentials."
       );
     }
   }
