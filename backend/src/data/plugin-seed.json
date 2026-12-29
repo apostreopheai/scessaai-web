@@ -1627,7 +1627,7 @@
   {
     "id": "google-health-api",
     "name": "Google Health API",
-    "description": "Access consented health and activity data from supported Fitbit devices and Google Pixel Watches through Google's current Health API. Developer integration; not yet connected to ThinkClerk.",
+    "description": "Access consented health and activity data from supported Fitbit devices and Google Pixel Watches through Google's current Health API. Developer integration; not yet connected to ScessaAI.",
     "category": "Healthcare",
     "logoSlug": "google",
     "domain": "developers.google.com",
@@ -1653,7 +1653,7 @@
   {
     "id": "withings-api",
     "name": "Withings",
-    "description": "Connect Withings devices and retrieve user-consented health measurements through the Withings Public API and OAuth 2.0. ThinkClerk connection is not implemented yet.",
+    "description": "Connect Withings devices and retrieve user-consented health measurements through the Withings Public API and OAuth 2.0. ScessaAI connection is not implemented yet.",
     "category": "Healthcare",
     "domain": "withings.com",
     "integrationType": "app",
@@ -1665,7 +1665,7 @@
   {
     "id": "oura-api",
     "name": "Oura",
-    "description": "Access user-consented Oura Ring data through the Oura API v2 and OAuth 2.0. ThinkClerk connection is not implemented yet.",
+    "description": "Access user-consented Oura Ring data through the Oura API v2 and OAuth 2.0. ScessaAI connection is not implemented yet.",
     "category": "Healthcare",
     "domain": "ouraring.com",
     "integrationType": "app",
@@ -1677,7 +1677,7 @@
   {
     "id": "garmin-health-api",
     "name": "Garmin Health API",
-    "description": "Enterprise health-data integration for supported Garmin devices. Requires Garmin Health programme approval; ThinkClerk connection is not implemented yet.",
+    "description": "Enterprise health-data integration for supported Garmin devices. Requires Garmin Health programme approval; ScessaAI connection is not implemented yet.",
     "category": "Healthcare",
     "logoSlug": "garmin",
     "domain": "developer.garmin.com",
@@ -1690,7 +1690,7 @@
   {
     "id": "apple-healthkit",
     "name": "Apple HealthKit",
-    "description": "Apple platform framework for permission-based access to health and fitness data in native iOS apps. Requires a future ThinkClerk iOS integration; not available as a direct web connection.",
+    "description": "Apple platform framework for permission-based access to health and fitness data in native iOS apps. Requires a future ScessaAI iOS integration; not available as a direct web connection.",
     "category": "Healthcare",
     "domain": "developer.apple.com",
     "integrationType": "app",

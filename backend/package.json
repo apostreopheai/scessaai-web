@@ -1,27 +1,32 @@
 {
-  "name": "backend",
-  "version": "1.0.0",
-  "description": "ScessaAI Backend API",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
-  "dependencies": {
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.8",
-    "express": "^5.3.0",
-    "firebase-admin": "^14.5.0",
-    "helmet": "^8.3.0",
-    "nodemailer": "^10.6.0",
-    "resend": "^6.38.0"
-  },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
-  }
+    "name":  "backend",
+    "version":  "1.0.0",
+    "description":  "ScessaAI Backend API",
+    "main":  "index.js",
+    "scripts":  {
+                    "start":  "node src/server.js",
+                    "dev":  "nodemon src/server.js",
+                    "worker":  "node src/workers/ecosystem-worker.js",
+                    "worker:smoke":  "node src/workers/phase45-smoke.js",
+                    "test":  "node scripts/run-tests.js"
+                },
+    "keywords":  [
+
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "type":  "commonjs",
+    "dependencies":  {
+                         "@supabase/supabase-js":  "^2.119.2",
+                         "cors":  "^2.8.6",
+                         "dotenv":  "^18.0.8",
+                         "express":  "^5.3.0",
+                         "firebase-admin":  "^14.5.1",
+                         "helmet":  "^8.3.0",
+                         "nodemailer":  "^10.6.0",
+                         "resend":  "^6.38.0"
+                     },
+    "devDependencies":  {
+                            "nodemon":  "^3.1.14"
+                        }
 }

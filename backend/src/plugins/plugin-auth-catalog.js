@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * ThinkClerk Universal Plugin Authentication Catalog
+ * ScessaAI Universal Plugin Authentication Catalog
  *
  * Central catalogue of marketplace plugin IDs, categories and
  * authentication implementation state.

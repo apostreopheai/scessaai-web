@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * ThinkClerk Universal Provider Registry
+ * ScessaAI Universal Provider Registry
  *
  * File:
  * backend/src/plugins/provider-registry.js

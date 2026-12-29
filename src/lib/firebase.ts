@@ -1,8 +1,7 @@
-
 "use client";
 
 import { getApp, getApps, initializeApp } from "firebase/app";
-
+import { getStorage } from "firebase/storage";
 import {
   browserLocalPersistence,
   getAuth,
@@ -19,54 +18,50 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-const requiredConfig = [
-  "apiKey",
-  "authDomain",
-  "projectId",
-  "appId",
-] as const;
-
-for (const key of requiredConfig) {
-  if (!firebaseConfig[key]) {
-    throw new Error(
-      `Firebase Client configuration is missing: ${key}`
-    );
-  }
-}
-
 const firebaseApp = getApps().length
   ? getApp()
   : initializeApp(firebaseConfig);
 
 export const auth = getAuth(firebaseApp);
 
-console.log("Firebase Client Config Check:", {
-  projectId: firebaseApp.options.projectId,
-  authDomain: firebaseApp.options.authDomain,
-  apiKeyLength: firebaseApp.options.apiKey?.length,
-  apiKeyStartsWithAIza:
-    firebaseApp.options.apiKey?.startsWith("AIza"),
-  appIdPresent: Boolean(firebaseApp.options.appId),
-});
-
 /*
  * Keep the Firebase session across browser restarts.
  *
+ * This means:
  * Login once
- * Close browser
- * Open website again
+ * ↓
+ * close browser
+ * ↓
+ * open website again
+ * ↓
  * Firebase restores the same account
  */
-
 let persistencePromise: Promise<void> | null = null;
 
 export function ensureAuthPersistence(): Promise<void> {
   if (!persistencePromise) {
     persistencePromise = setPersistence(
       auth,
-      browserLocalPersistence
+      browserLocalPersistence,
     );
   }
 
   return persistencePromise;
+}
+
+export function getFirebaseStorage() {
+  const configuredBucket = firebaseApp.options.storageBucket;
+  if (typeof configuredBucket !== "string" || !configuredBucket.trim()) {
+    throw new Error(
+      "NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET is missing from the Firebase app configuration. Set it to the exact bucket name shown in Firebase Console > Storage, then rebuild and redeploy the frontend."
+    );
+  }
+
+  // Let the SDK resolve the bucket from the same Firebase app configuration
+  // used by Firebase Auth. This avoids accidentally creating a second Storage
+  // instance with a malformed gs:// URL.
+  const storage = getStorage(firebaseApp);
+  storage.maxUploadRetryTime = 120000;
+  storage.maxOperationRetryTime = 120000;
+  return storage;
 }

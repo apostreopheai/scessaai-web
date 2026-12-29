@@ -243,7 +243,7 @@ function normalizeCuratedPlugin(input) {
 
     sourceUrl: safeHttpsUrl(input.sourceUrl),
     source: "curated-app-catalog",
-    sourceRegistry: "thinkclerk-curated",
+    sourceRegistry: "scessaai-curated",
     sourceId: id,
 
     publisherName: String(
@@ -616,7 +616,7 @@ async function initializePluginMarketplace({
     );
 
     console.log(
-      `[ThinkClerk Plugins] Curated catalogue ready: ${result.count} apps.`
+      `[ScessaAI Plugins] Curated catalogue ready: ${result.count} apps.`
     );
 
     scheduleBackgroundSync(getDatabase, FieldValue);
@@ -624,7 +624,7 @@ async function initializePluginMarketplace({
     return result;
   } catch (error) {
     console.error(
-      "[ThinkClerk Plugins] Initialization failed:",
+      "[ScessaAI Plugins] Initialization failed:",
       error.message
     );
 
@@ -659,7 +659,7 @@ function scheduleBackgroundSync(getDatabase, FieldValue) {
       });
     } catch (error) {
       console.error(
-        "[ThinkClerk Plugins] Background sync failed:",
+        "[ScessaAI Plugins] Background sync failed:",
         error.message
       );
     } finally {
@@ -789,12 +789,12 @@ function createPluginMarketplaceRouter({
           hasMore && pageDocs.length
             ? pageDocs[pageDocs.length - 1].id
             : null,
-        source: "thinkclerk-plugin-catalog",
+        source: "scessaai-plugin-catalog",
         directoryStatus: "catalogue-only",
       });
     } catch (error) {
       console.error(
-        "[ThinkClerk Plugins] Catalogue query failed:",
+        "[ScessaAI Plugins] Catalogue query failed:",
         {
           code: error?.code ?? "unknown",
           message: error?.message ?? String(error),
@@ -1058,7 +1058,7 @@ function createPluginMarketplaceRouter({
         });
       } catch (error) {
         console.error(
-          "[ThinkClerk Plugins] Install/uninstall failed:",
+          "[ScessaAI Plugins] Install/uninstall failed:",
           error.code || error.message
         );
 

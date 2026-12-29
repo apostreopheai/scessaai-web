@@ -1,0 +1,118 @@
+// Add this route to backend/src/server.js alongside the existing auth routes.
+// It uses the existing Firebase Admin + Supabase service-role helpers and the
+// database RPC public.provision_firebase_identity(...).
+
+app.post("/api/auth/bootstrap", requireFirebaseUser, async (req, res) => {
+  try {
+    const firebaseUser = await getFirebaseAuth().getUser(req.user.uid);
+    const supabase = getSupabase();
+
+    const { data: provisionRows, error: provisionError } = await supabase.rpc(
+      "provision_firebase_identity",
+      {
+        p_provider_subject: req.user.uid,
+        p_email: firebaseUser.email || req.user.email || null,
+        p_email_verified: Boolean(firebaseUser.emailVerified),
+        p_display_name: firebaseUser.displayName || null,
+        p_avatar_url: firebaseUser.photoURL || null,
+      }
+    );
+
+    throwSupabaseError(provisionError, "Firebase identity provisioning failed");
+
+    const provision = Array.isArray(provisionRows)
+      ? provisionRows[0]
+      : provisionRows;
+    const userId = provision?.user_id;
+
+    if (!userId) {
+      return res.status(503).json({
+        success: false,
+        error: "The ScessaAI database did not return a user identity.",
+        code: "IDENTITY_PROVISIONING_FAILED",
+      });
+    }
+
+    const { data: ecosystemUser, error: userError } = await supabase
+      .from("ecosystem_users")
+      .select("id,status")
+      .eq("id", userId)
+      .maybeSingle();
+
+    throwSupabaseError(userError, "ScessaAI user status lookup failed");
+
+    if (!ecosystemUser || ecosystemUser.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        error: "This ScessaAI account is not active.",
+        code: "ACCOUNT_NOT_ACTIVE",
+      });
+    }
+
+    let { data: membership, error: membershipError } = await supabase
+      .from("ecosystem_product_memberships")
+      .select("id,status,role")
+      .eq("user_id", userId)
+      .eq("product_id", SCESSAAI_PRODUCT_ID)
+      .maybeSingle();
+
+    throwSupabaseError(membershipError, "ScessaAI membership lookup failed");
+
+    if (!membership) {
+      const { error: insertMembershipError } = await supabase
+        .from("ecosystem_product_memberships")
+        .insert({
+          user_id: userId,
+          product_id: SCESSAAI_PRODUCT_ID,
+          role: "user",
+          status: "active",
+        });
+
+      // A concurrent startup may have created the same membership. Re-read it
+      // instead of treating the uniqueness race as a registration failure.
+      if (insertMembershipError && getErrorCode(insertMembershipError) !== "23505") {
+        throwSupabaseError(
+          insertMembershipError,
+          "ScessaAI membership creation failed"
+        );
+      }
+
+      const refreshedMembership = await supabase
+        .from("ecosystem_product_memberships")
+        .select("id,status,role")
+        .eq("user_id", userId)
+        .eq("product_id", SCESSAAI_PRODUCT_ID)
+        .maybeSingle();
+
+      throwSupabaseError(
+        refreshedMembership.error,
+        "ScessaAI membership confirmation failed"
+      );
+      membership = refreshedMembership.data;
+    }
+
+    if (!membership || membership.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        error: "Your ScessaAI product membership is not active.",
+        code: "PRODUCT_MEMBERSHIP_NOT_ACTIVE",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      created: Boolean(provision?.created),
+    });
+  } catch (error) {
+    console.error("ScessaAI auth bootstrap failed:", {
+      code: error?.code || null,
+      message: error?.message || null,
+    });
+
+    return res.status(503).json({
+      success: false,
+      error: "Could not prepare your ScessaAI database account.",
+      code: "AUTH_BOOTSTRAP_FAILED",
+    });
+  }
+});

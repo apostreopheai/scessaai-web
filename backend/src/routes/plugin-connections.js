@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * ThinkClerk Universal Plugin Connections
+ * ScessaAI Universal Plugin Connections
  *
  * File:
  * backend/src/routes/plugin-connections.js

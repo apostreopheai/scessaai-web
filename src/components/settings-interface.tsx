@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,9 +12,11 @@ import {
   type MouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { notify } from "@/components/notification-system";
+import ScessaLogoLoader from "@/components/scessaai-logo-loader";
 
 interface BugReport {
   title: string;
@@ -24,14 +27,13 @@ interface BugReport {
 
 type CommunityPageSection = "about" | "terms" | "privacy" | "help";
 
-interface SettingsSheetProps {
-  open: boolean;
-  onClose: () => void;
-  onLogout?: () => void;
+interface SettingsInterfaceProps {
+  /** Initial section is resolved from the current /settings URL. */
+  initialSelectedItem?: string;
+  onLogout?: () => void | Promise<void>;
   ageVerified?: boolean;
-  onStartAgeVerification?: () => void | Promise<void>;
-  onSubmitBugReport?: (report: BugReport) => void | Promise<void>;
   onOpenCommunityPage?: (section: CommunityPageSection) => void;
+  onAccentColorChange?: (color: string) => void;
 }
 
 type Reminder = {
@@ -220,51 +222,11 @@ const PROFILE_SHAPES = [
   { id: "wave-medallion", label: "Wave", clipPath: "polygon(50% 0%, 62% 5%, 73% 2%, 81% 11%, 92% 17%, 93% 30%, 100% 40%, 95% 52%, 98% 64%, 88% 73%, 84% 86%, 71% 89%, 61% 100%, 49% 94%, 38% 100%, 28% 90%, 15% 87%, 12% 74%, 2% 64%, 6% 51%, 0% 40%, 8% 29%, 9% 17%, 21% 12%, 28% 2%, 39% 6%)" },
 ] as const;
 
-const FONTS = [
-  { label: "Inter", family: 'Inter, ui-sans-serif, system-ui, sans-serif', style: "normal" },
-  { label: "Roboto", family: 'Roboto, Arial, sans-serif', style: "normal" },
-  { label: "Open Sans", family: '"Open Sans", Arial, sans-serif', style: "normal" },
-  { label: "Lato", family: 'Lato, Arial, sans-serif', style: "normal" },
-  { label: "Montserrat", family: 'Montserrat, Arial, sans-serif', style: "normal" },
-  { label: "Poppins", family: 'Poppins, Arial, sans-serif', style: "normal" },
-  { label: "Nunito", family: 'Nunito, Arial, sans-serif', style: "normal" },
-  { label: "Nunito Sans", family: '"Nunito Sans", Arial, sans-serif', style: "normal" },
-  { label: "Ubuntu", family: 'Ubuntu, Arial, sans-serif', style: "normal" },
-  { label: "Source Sans 3", family: '"Source Sans 3", Arial, sans-serif', style: "normal" },
-  { label: "Noto Sans", family: '"Noto Sans", Arial, sans-serif', style: "normal" },
-  { label: "Work Sans", family: '"Work Sans", Arial, sans-serif', style: "normal" },
-  { label: "DM Sans", family: '"DM Sans", Arial, sans-serif', style: "normal" },
-  { label: "Manrope", family: 'Manrope, Arial, sans-serif', style: "normal" },
-  { label: "Raleway", family: 'Raleway, Arial, sans-serif', style: "normal" },
-  { label: "Rubik", family: 'Rubik, Arial, sans-serif', style: "normal" },
-  { label: "Mulish", family: 'Mulish, Arial, sans-serif', style: "normal" },
-  { label: "Figtree", family: 'Figtree, Arial, sans-serif', style: "normal" },
-  { label: "Plus Jakarta Sans", family: '"Plus Jakarta Sans", Arial, sans-serif', style: "normal" },
-  { label: "IBM Plex Sans", family: '"IBM Plex Sans", Arial, sans-serif', style: "normal" },
-  { label: "Arial", family: 'Arial, Helvetica, sans-serif', style: "normal" },
-  { label: "Helvetica", family: 'Helvetica, Arial, sans-serif', style: "normal" },
-  { label: "Verdana", family: 'Verdana, Geneva, sans-serif', style: "normal" },
-  { label: "Tahoma", family: 'Tahoma, Geneva, sans-serif', style: "normal" },
-  { label: "Trebuchet MS", family: '"Trebuchet MS", sans-serif', style: "normal" },
-  { label: "Georgia", family: 'Georgia, "Times New Roman", serif', style: "normal" },
-  { label: "Merriweather", family: 'Merriweather, Georgia, serif', style: "normal" },
-  { label: "Playfair Display", family: '"Playfair Display", Georgia, serif', style: "normal" },
-  { label: "Lora", family: 'Lora, Georgia, serif', style: "normal" },
-  { label: "Libre Baskerville", family: '"Libre Baskerville", Georgia, serif', style: "normal" },
-  { label: "PT Serif", family: '"PT Serif", Georgia, serif', style: "normal" },
-  { label: "Times New Roman", family: '"Times New Roman", Times, serif', style: "normal" },
-  { label: "Garamond", family: 'Garamond, "Times New Roman", serif', style: "normal" },
-  { label: "Palatino", family: 'Palatino, "Palatino Linotype", serif', style: "normal" },
-  { label: "Roboto Slab", family: '"Roboto Slab", Georgia, serif', style: "normal" },
-  { label: "Bitter", family: 'Bitter, Georgia, serif', style: "normal" },
-  { label: "Courier New", family: '"Courier New", Courier, monospace', style: "normal" },
-  { label: "IBM Plex Mono", family: '"IBM Plex Mono", ui-monospace, monospace', style: "normal" },
-  { label: "JetBrains Mono", family: '"JetBrains Mono", ui-monospace, monospace', style: "normal" },
-  { label: "Fira Code", family: '"Fira Code", ui-monospace, monospace', style: "normal" },
-  { label: "Source Code Pro", family: '"Source Code Pro", ui-monospace, monospace', style: "normal" },
-  { label: "Consolas", family: 'Consolas, "Courier New", monospace', style: "normal" },
-  { label: "System UI", family: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', style: "normal" },
-];
+const APP_FONT = {
+  label: "Apostrophe Sans",
+  family: '"Apostrophe Sans", Arial, sans-serif',
+  style: "normal",
+} as const;
 
 const LANGUAGE_OPTIONS = [
   "English", "Hindi", "Gujarati", "Bengali", "Marathi", "Tamil",
@@ -283,7 +245,7 @@ const LANGUAGE_OPTIONS = [
 const GROUPS = [
   {
     title: "MY SCESSA",
-    items: ["Personalisation", "Memory", "Voice"],
+    items: ["Personalisation", "Memory", "Agent"],
   },
   {
     title: "CUSTOMISATION",
@@ -292,7 +254,7 @@ const GROUPS = [
   {
     title: "ACCOUNT",
     items: [
-      "Usage and analytics",
+      "Usage & Limits",
       "Parental controls",
       "Account",
       "Age verification",
@@ -310,18 +272,60 @@ const GROUPS = [
       "Ads controls",
       "Report bug",
       "About",
+      "Log out",
     ],
   },
 ] as const;
 
+const SETTINGS_ROUTE_SLUGS: Record<string, string> = {
+  Personalisation: "personalisation",
+  Memory: "memory",
+  Agent: "agent",
+  Appearance: "appearance",
+  "Accent color": "accent-color",
+  Fonts: "fonts",
+  "Usage & Limits": "usage-and-limits",
+  "Parental controls": "parental-controls",
+  Account: "account",
+  "Age verification": "age-verification",
+  Language: "language",
+  Notifications: "notifications",
+  "Safety and wellbeing": "safety-and-wellbeing",
+  Storage: "storage",
+  Security: "security",
+  "Data controls": "data-controls",
+  "Ads controls": "ads-controls",
+  "Report bug": "report-bug",
+  About: "about",
+};
+
+const SETTINGS_LABELS_BY_SLUG = Object.fromEntries(
+  Object.entries(SETTINGS_ROUTE_SLUGS).map(([label, slug]) => [slug, label]),
+) as Record<string, string>;
+
+function resolveSettingsPath(pathname: string) {
+  const segments = pathname.split("/").filter(Boolean);
+  const slug = segments[1] || "personalisation";
+  const label = slug === "voice"
+    ? "Agent"
+    : slug === "usage-and-analytics"
+      ? "Usage & Limits"
+      : SETTINGS_LABELS_BY_SLUG[slug] || "Personalisation";
+  const subPage = label === "Personalisation" && segments[2] === "advanced"
+    ? "advanced" as const
+    : "main" as const;
+
+  return { label, subPage };
+}
+
 const ICONS: Record<string, string> = {
   Personalisation: "/icons/personalisation.svg",
   Memory: "/icons/memory.svg",
-  Voice: "/icons/voice.svg",
+  Agent: "/icons/voice.svg",
   Appearance: "/icons/appearance.svg",
   "Accent color": "/icons/accent-color.svg",
   Fonts: "/icons/fonts.svg",
-  "Usage and analytics": "/icons/usage-analytics.svg",
+  "Usage & Limits": "/icons/usage-analytics.svg",
   "Parental controls": "/icons/parental-controls.svg",
   Account: "/icons/manage-accounts.svg",
   "Age verification": "/icons/age-verification.svg",
@@ -358,7 +362,7 @@ const DEFAULT_VALUES: SettingsValues = {
   appearanceTheme: "System default",
   profileShape: "circle",
   accentColor: "#2563eb",
-  fontFamily: "System UI",
+  fontFamily: "Apostrophe Sans",
   voiceEnabled: true,
   voiceModel: "Aira",
   voiceLanguage: "Auto-detect",
@@ -534,7 +538,7 @@ function Toggle({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="relative inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full p-[3px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+      className="relative inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full p-[3px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
       style={{
         backgroundColor: checked ? accent : "#c9cbd0",
         ["--tw-ring-color" as string]: accent,
@@ -559,7 +563,7 @@ function SettingRow({
   children: ReactNode;
 }) {
   return (
-    <div className="tc-setting-row flex min-h-[66px] items-center justify-between gap-5 rounded-[20px] px-4 py-3 transition-colors hover:bg-neutral-500/5">
+    <div className="tc-setting-row settings-option-bubble flex min-h-[66px] items-center justify-between gap-5 rounded-[17px] px-4 py-3 transition-colors">
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-medium leading-5">{label}</p>
         {description && (
@@ -620,7 +624,7 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="mb-4 rounded-[24px] border border-neutral-200 p-4 sm:p-5">
+    <section className="mb-5 rounded-none border-0 bg-transparent p-0">
       <div className="mb-3">
         <h3 className="text-[15px] font-semibold">{title}</h3>
         {description && (
@@ -654,47 +658,47 @@ function GeneralSection({
   );
 }
 
-function SettingsContentSkeleton({ theme }: { theme: "Dark" | "Light" }) {
-  const dark = theme === "Dark";
-  const block = dark ? "bg-neutral-700/80" : "bg-neutral-200";
-  const softBlock = dark ? "bg-neutral-800" : "bg-neutral-100";
-
-  return (
-    <div aria-label="Loading settings" aria-busy="true" className="w-full animate-pulse">
-      <div className="mb-5 px-3">
-        <div className={`h-3 w-24 rounded-full ${block}`} />
-      </div>
-
-      <div className="space-y-1">
-        {Array.from({ length: 8 }, (_, index) => (
-          <div key={index} className="flex min-h-[66px] items-center justify-between gap-5 rounded-[20px] px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <div className={`h-3.5 rounded-full ${block} ${index % 3 === 0 ? "w-28" : index % 3 === 1 ? "w-24" : "w-32"}`} />
-              <div className={`mt-2 h-3 w-[min(72%,280px)] rounded-full ${softBlock}`} />
-            </div>
-            <div className={`h-[42px] w-full max-w-[240px] shrink-0 rounded-full ${softBlock}`} />
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-5 space-y-3 px-4">
-        <div className={`h-3 w-36 rounded-full ${block}`} />
-        <div className={`h-3 w-3/4 rounded-full ${softBlock}`} />
-      </div>
-    </div>
-  );
-}
-
-export default function SettingsSheet({
-  open,
-  onClose,
+export default function SettingsInterface({
+  initialSelectedItem = "Personalisation",
   onLogout,
   ageVerified = false,
   onOpenCommunityPage,
-}: SettingsSheetProps) {
-  const [selectedItem, setSelectedItem] = useState("Personalisation");
+  onAccentColorChange,
+}: SettingsInterfaceProps) {
+  const router = useRouter();
+  const settingsHistoryDepthRef = useRef(0);
+  const closeSettings = useCallback(() => {
+    let openedFromChat = false;
+    try {
+      openedFromChat = sessionStorage.getItem("scessaai-settings-opened-from-chat") === "1";
+      sessionStorage.removeItem("scessaai-settings-opened-from-chat");
+    } catch {
+      openedFromChat = false;
+    }
+    if (openedFromChat) {
+      try {
+        sessionStorage.setItem("scessaai-return-from-settings-at", String(Date.now()));
+      } catch {
+        // Navigation still works; the app may show its normal workspace loader.
+      }
+    }
+    const historySteps = settingsHistoryDepthRef.current + 1;
+    if (openedFromChat && window.history.length > historySteps) {
+      window.history.go(-historySteps);
+    } else {
+      router.replace("/chat");
+    }
+  }, [router]);
+  const open = true;
+  const [selectedItem, setSelectedItem] = useState(initialSelectedItem);
+  const [settingsSearch, setSettingsSearch] = useState("");
   const [activeSubPage, setActiveSubPage] = useState<"main" | "advanced">("main");
-  const [values, setValues] = useState<SettingsValues>(() => ({ ...DEFAULT_VALUES }));
+  // Keep the first render identical on the server and client. Saved local
+  // preferences are applied by the existing mount effect after hydration.
+  const [values, setValues] = useState<SettingsValues>(() => ({
+    ...DEFAULT_VALUES,
+    fontFamily: "Apostrophe Sans",
+  }));
   const setNotice = useCallback((message: string) => {
     const trimmed = message.trim();
     if (!trimmed) return;
@@ -706,21 +710,32 @@ export default function SettingsSheet({
 
     notify({
       type,
-      title: isError ? "Something went wrong" : isWarning ? "Action needs attention" : "ThinkClerk",
+      title: isError ? "Something went wrong" : isWarning ? "Action needs attention" : "ScessaAI",
       message: trimmed,
       duration: 5000,
     });
   }, []);
   const [systemDark, setSystemDark] = useState(false);
-  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsThemeReady, setSettingsThemeReady] = useState(false);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
+  const [usageToday, setUsageToday] = useState(() => new Date());
+  const [usageHistoryStart, setUsageHistoryStart] = useState<{ uid: string; date: string } | null>(null);
+  const [usageChartYear, setUsageChartYear] = useState(() => new Date().getFullYear());
+  const [usageChartMonth, setUsageChartMonth] = useState(() => new Date().getMonth());
+  const lastObservedUsageMonthRef = useRef({
+    year: new Date().getFullYear(),
+    month: new Date().getMonth(),
+  });
+  const [selectedUsageDate, setSelectedUsageDate] = useState(() => {
+    const today = new Date();
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  });
+  const [hoveredUsageDate, setHoveredUsageDate] = useState<string | null>(null);
+  const [usageTooltipPosition, setUsageTooltipPosition] = useState<{ top: number; left: number; placement: "above" | "below" }>({ top: 0, left: 0, placement: "above" });
   const [usageLoading, setUsageLoading] = useState(false);
-  const [usageError, setUsageError] = useState("");
-  const [usageChartMetric, setUsageChartMetric] = useState<"tokens" | "requests" | "cost">("tokens");
   const [storageEstimate, setStorageEstimate] = useState<{ usageBytes: number; quotaBytes: number } | null>(null);
   const [storageEstimateStatus, setStorageEstimateStatus] = useState<"idle" | "loading" | "ready" | "unsupported" | "error">("idle");
   const [mounted, setMounted] = useState(false);
-  const [fontDraft, setFontDraft] = useState("System UI");
   const [floatingOptionMenu, setFloatingOptionMenu] = useState<FloatingOptionMenu | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
@@ -766,12 +781,9 @@ export default function SettingsSheet({
   const [floatingPositioned, setFloatingPositioned] = useState(false);
   const floatingOptionAnchorRef = useRef<HTMLElement | null>(null);
   const floatingOptionPanelRef = useRef<HTMLElement | null>(null);
-  const settingsDialogRef = useRef<HTMLElement | null>(null);
+  const settingsPageFrameRef = useRef<HTMLElement | null>(null);
   const [floatingOptionPosition, setFloatingOptionPosition] = useState({ top: 12, left: 12 });
   const [floatingOptionPositioned, setFloatingOptionPositioned] = useState(false);
-  const floatingSheetOpenRef = useRef(false);
-  floatingSheetOpenRef.current = reportOpen || Boolean(dataDialog) || ageOpen || parentOpen || memoryOpen || instructionsOpen || Boolean(floatingOptionMenu) || Boolean(editingAccountField) || profileEditorOpen || profileShapeOpen;
-
   const setFloatingPanelRef = (node: HTMLElement | null) => {
     floatingPanelRef.current = node;
   };
@@ -902,57 +914,64 @@ export default function SettingsSheet({
     const updateOptionPosition = () => {
       const anchor = floatingOptionAnchorRef.current;
       const panel = floatingOptionPanelRef.current;
-      const settingsDialog = settingsDialogRef.current;
-      if (!anchor || !panel || !settingsDialog || !anchor.isConnected) return;
+      const settingsPageFrame = settingsPageFrameRef.current;
+      if (!anchor || !panel || !settingsPageFrame || !anchor.isConnected) return;
 
       const anchorRect = anchor.getBoundingClientRect();
-      const dialogRect = settingsDialog.getBoundingClientRect();
+      const pageRect = settingsPageFrame.getBoundingClientRect();
       const margin = 12;
       const gap = 6;
       const viewportWidth = window.innerWidth;
       const viewportHeight = window.innerHeight;
-      const boundedWidth = Math.max(120, Math.min(dialogRect.width - margin * 2, viewportWidth - margin * 2));
-      const configuredWidth = floatingOptionMenu.panelWidth ?? 245;
-      const panelWidth = Math.min(configuredWidth, boundedWidth);
-      panel.style.width = `${Math.floor(panelWidth)}px`;
 
-      // The dropdown is constrained to the SettingsSheet dialog, not merely
-      // the browser viewport. Long language lists scroll inside this boundary.
+      // Keep every dropdown inside the Settings page and use one horizontal
+      // alignment rule: its left edge follows the trigger's left edge. Only
+      // clamp when the viewport/page boundary would otherwise be crossed.
+      const pageLeft = Math.max(margin, pageRect.left + margin);
+      const pageRight = Math.min(viewportWidth - margin, pageRect.right - margin);
+      const availableWidth = Math.max(120, pageRight - pageLeft);
+      const configuredWidth = floatingOptionMenu.panelWidth ?? 245;
+      const panelWidth = Math.min(configuredWidth, availableWidth);
+      panel.style.width = `${Math.floor(panelWidth)}px`;
+      panel.style.maxWidth = `${Math.floor(availableWidth)}px`;
+
       const maxConfiguredHeight = floatingOptionMenu.panelMaxHeight ?? 390;
-      const containerMaxHeight = Math.max(100, Math.min(dialogRect.height - margin * 2, viewportHeight - margin * 2));
       const desiredHeight = Math.min(
         Math.max(panel.scrollHeight, panel.getBoundingClientRect().height),
         maxConfiguredHeight,
-        containerMaxHeight,
       );
-      const availableBelow = Math.max(0, Math.min(
-        dialogRect.bottom - anchorRect.bottom - gap - margin,
-        viewportHeight - anchorRect.bottom - gap - margin,
-      ));
-      const availableAbove = Math.max(0, Math.min(
-        anchorRect.top - dialogRect.top - gap - margin,
-        anchorRect.top - gap - margin,
-      ));
-      const placeBelow = desiredHeight <= availableBelow || availableBelow >= availableAbove;
-      const chosenSpace = placeBelow ? availableBelow : availableAbove;
-      const availableHeight = Math.max(80, Math.min(chosenSpace, containerMaxHeight));
-      panel.style.maxHeight = `${Math.floor(Math.min(maxConfiguredHeight, availableHeight))}px`;
+      const pageTop = Math.max(margin, pageRect.top + margin);
+      const pageBottom = Math.min(viewportHeight - margin, pageRect.bottom - margin);
+      const availableBelow = Math.max(0, pageBottom - anchorRect.bottom - gap);
+      const availableAbove = Math.max(0, anchorRect.top - pageTop - gap);
+
+      // Dropdowns open below their trigger by default. They flip above only
+      // when the full menu will not fit below and there is clearly more room
+      // above; the menu itself scrolls if neither side has the full height.
+      const openAbove = availableBelow < desiredHeight && availableAbove > availableBelow;
+      const availableInChosenDirection = openAbove ? availableAbove : availableBelow;
+      const pageAvailableHeight = Math.max(80, pageBottom - pageTop);
+      const maxPanelHeight = Math.max(
+        80,
+        Math.min(maxConfiguredHeight, pageAvailableHeight, Math.max(80, availableInChosenDirection)),
+      );
+      panel.style.maxHeight = `${Math.floor(maxPanelHeight)}px`;
+      panel.style.overflowY = "auto";
 
       const measuredHeight = Math.min(
-        Math.max(panel.getBoundingClientRect().height, panel.scrollHeight),
-        Math.min(maxConfiguredHeight, availableHeight),
+        Math.max(panel.getBoundingClientRect().height, Math.min(panel.scrollHeight, maxPanelHeight)),
+        maxPanelHeight,
       );
-      const minTop = Math.max(dialogRect.top + margin, margin);
-      const maxTop = Math.min(dialogRect.bottom - measuredHeight - margin, viewportHeight - measuredHeight - margin);
-      const preferredTop = placeBelow
-        ? anchorRect.bottom + gap
-        : anchorRect.top - measuredHeight - gap;
-      const top = Math.max(minTop, Math.min(preferredTop, Math.max(minTop, maxTop)));
+      const preferredTop = openAbove
+        ? anchorRect.top - measuredHeight - gap
+        : anchorRect.bottom + gap;
+      const minTop = pageTop;
+      const maxTop = Math.max(minTop, pageBottom - measuredHeight);
+      const top = Math.max(minTop, Math.min(preferredTop, maxTop));
 
-      const minLeft = Math.max(dialogRect.left + margin, margin);
-      const maxLeft = Math.min(dialogRect.right - panelWidth - margin, viewportWidth - panelWidth - margin);
-      const preferredLeft = anchorRect.right - panelWidth;
-      const left = Math.max(minLeft, Math.min(preferredLeft, Math.max(minLeft, maxLeft)));
+      const maxLeft = Math.max(pageLeft, pageRight - panelWidth);
+      const preferredLeft = anchorRect.left;
+      const left = Math.max(pageLeft, Math.min(preferredLeft, maxLeft));
 
       setFloatingOptionPosition({ top: Math.round(top), left: Math.round(left) });
       setFloatingOptionPositioned(true);
@@ -978,18 +997,17 @@ export default function SettingsSheet({
         : "Light";
 
   const accent = String(values.accentColor ?? "#2563eb");
-  const fontName = String(values.fontFamily ?? "System");
-  const font = FONTS.find((item) => item.label === fontName) ?? FONTS[0];
+  const font = APP_FONT;
 
   const pageDescription: Record<string, string> = {
     Personalisation: "Personalise how ScessaAI responds to you.",
     Memory: "Manage saved memories and preferences.",
-    Voice: "Customise voice and spoken responses.",
+    Agent: "Configure your ScessaAI agent and its spoken responses.",
     Appearance: "Choose light, dark, or system appearance.",
     "Accent color": "Choose the main interface accent colour.",
     Fonts: "Choose typography across the interface.",
-    "Usage and analytics": "Review your actual monthly AI usage, recorded tokens, and remaining budget.",
-    "Parental controls": "Link a parent or legal guardian to your ThinkClerk account.",
+    "Usage & Limits": "Review monthly usage, daily activity, plugin usage, and analytics.",
+    "Parental controls": "Link a parent or legal guardian to your ScessaAI account.",
     Account: "",
     "Age verification": "Review verification status or start verification.",
     Language: "Set your preferred interface and response language.",
@@ -1003,14 +1021,109 @@ export default function SettingsSheet({
     About: "App version, company information, legal documents, and support.",
   };
 
+  const settingsSearchIndex = useMemo(() => {
+    const entries: Array<{ label: string; parent: string }> = [];
+    GROUPS.forEach((group) => group.items.forEach((item) => { if (item !== "Log out") entries.push({ label: item, parent: group.title }); }));
+    const internalOptions: Record<string, string[]> = {
+      Personalisation: ["Tone", "Warmth", "Enthusiasm", "Emoji", "Visuals", "Headers & Lists", "Advanced", "Response style", "Custom instructions"],
+      Memory: ["Saved memories", "Memory summary", "Reference chat history", "Manage memories"],
+      Agent: ["Agent", "Spoken responses", "Voice speed", "Voice selection"],
+      Appearance: ["Theme", "Light", "Dark", "System default"],
+      "Accent color": ["Custom accent color", "Blue", "Violet", "Teal", "Rose", "Amber", "Graphite", "HEX color"],
+      Fonts: ["Humanist Sans", "System Default", "Font family", "Font size"],
+      "Usage & Limits": ["Monthly usage", "Daily usage", "Plugin usage", "Analytics", "Usage by model", "Usage by feature"],
+      "Parental controls": ["Daily limit", "Quiet hours", "Web access", "Image access", "Voice access", "File access", "Break reminders"],
+      Account: ["Your name", "Username", "Email", "Invite code", "Delete your account"],
+      Language: ["Interface language", "Response language"],
+      Notifications: ["Push notifications", "Email notifications", "Product updates"],
+      "Safety and wellbeing": ["Content preferences", "Wellbeing reminders", "Break reminders"],
+      Storage: ["Storage usage", "Uploads", "Browser storage"],
+      Security: ["Password", "Locked Chats", "Authenticator App", "Text Message (SMS)", "Active Sessions", "Login History", "Passkeys", "Recovery Codes"],
+      "Data controls": ["Chat history", "Export data", "Delete data"],
+      "Ads controls": ["Personalised ads", "Ad preferences"],
+      "Report bug": ["Bug title", "Description", "App version"],
+      About: ["App version", "Company", "Terms", "Privacy", "Help and support"],
+    };
+    Object.entries(internalOptions).forEach(([parent, labels]) => labels.forEach((label) => entries.push({ label, parent })));
+    const query = settingsSearch.trim().toLowerCase();
+    if (!query) return [];
+    return entries.filter((entry) => `${entry.label} ${entry.parent}`.toLowerCase().includes(query)).slice(0, 12);
+  }, [settingsSearch]);
+
+  // Search filters the existing sidebar list in place. It never opens a
+  // floating results panel or a separate search sheet.
+  const filteredSettingsGroups = useMemo(() => {
+    const query = settingsSearch.trim().toLowerCase();
+    if (!query) return GROUPS;
+
+    return GROUPS.map((group) => {
+      const groupMatches = group.title.toLowerCase().includes(query);
+      const items = group.items.filter((item) => {
+        if (item === "Log out") return query === "log out";
+        return groupMatches || item.toLowerCase().includes(query) ||
+          settingsSearchIndex.some((result) => result.parent === item);
+      });
+      return { ...group, items };
+    }).filter((group) => group.items.length > 0);
+  }, [settingsSearch, settingsSearchIndex]);
+
+  const navigateToSetting = (label: string, subPage: "main" | "advanced" = "main") => {
+    const slug = SETTINGS_ROUTE_SLUGS[label] || "personalisation";
+    const targetPath = `/settings/${slug}${subPage === "advanced" ? "/advanced" : ""}`;
+
+    setSelectedItem(label);
+    setActiveSubPage(subPage);
+    setNotice("");
+
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({ ScessaAISettings: true }, "", targetPath);
+      settingsHistoryDepthRef.current += 1;
+    }
+  };
+
+  useEffect(() => {
+    const syncSelectionFromPath = () => {
+      const resolved = resolveSettingsPath(window.location.pathname);
+      setSelectedItem(resolved.label);
+      setActiveSubPage(resolved.subPage);
+      setSettingsSearch("");
+      };
+
+    if (window.location.pathname === "/settings" || window.location.pathname === "/settings/") {
+      window.history.replaceState({ ScessaAISettings: true }, "", "/settings/personalisation");
+    }
+
+    syncSelectionFromPath();
+    window.addEventListener("popstate", syncSelectionFromPath);
+    return () => window.removeEventListener("popstate", syncSelectionFromPath);
+  }, []);
+
   const setValue = useCallback((key: string, value: unknown) => {
     setValues((current) => ({ ...current, [key]: value }));
+    if (key === "accentColor" && typeof value === "string") {
+      onAccentColorChange?.(value);
+    }
     setNotice("");
-  }, [setNotice]);
+  }, [onAccentColorChange, setNotice]);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // Settings now save automatically because the page no longer has a global Save button.
+  useEffect(() => {
+    if (!mounted) return;
+    const nextValues: SettingsValues = { ...values, fontFamily: "Apostrophe Sans" };
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextValues));
+      window.localStorage.setItem(
+        PARENTAL_CONTROLS_STORAGE_KEY,
+        JSON.stringify(normalizeParentalControls(nextValues.parentalControls)),
+      );
+    } catch {
+      // Keep the current in-memory settings if browser storage is unavailable.
+    }
+  }, [mounted, values]);
 
   useEffect(() => {
     if (!open || selectedItem !== "Storage") return;
@@ -1068,12 +1181,10 @@ export default function SettingsSheet({
   useEffect(() => {
     if (!open) {
       setAuthReady(false);
-      setSettingsLoading(false);
       return;
     }
 
     let active = true;
-    setSettingsLoading(false);
 
     const unsubscribe = onAuthStateChanged(
       auth,
@@ -1095,19 +1206,77 @@ export default function SettingsSheet({
     };
   }, [open]);
 
+  // Track the first date this Firebase identity is used inside ScessaAI.
+  // This avoids treating an older migrated Firebase Auth creation timestamp
+  // as the start of ScessaAI usage history. The date is persisted per UID on
+  // this device until a canonical ScessaAI account-created timestamp is
+  // supplied by the account API.
   useEffect(() => {
-    // Load the saved local preferences as soon as SettingsSheet mounts, even
-    // while the dialog is closed. This lets global appearance preferences be
-    // applied to the app before the user opens Settings.
+    if (!authReady) return;
+    if (!user) {
+      setUsageHistoryStart(null);
+      return;
+    }
+
+    const storageKey = `scessaai-usage-history-start-v1:${user.uid}`;
+    const toLocalDateKey = (date: Date) =>
+      `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    let startDate = "";
+
+    try {
+      const savedDate = window.localStorage.getItem(storageKey);
+      if (savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate)) {
+        startDate = savedDate;
+      } else {
+        startDate = toLocalDateKey(new Date());
+        window.localStorage.setItem(storageKey, startDate);
+      }
+    } catch {
+      // If local storage is unavailable, start tracking from this session.
+      startDate = toLocalDateKey(new Date());
+    }
+
+    setUsageHistoryStart({ uid: user.uid, date: startDate });
+  }, [authReady, user?.uid]);
+
+  useLayoutEffect(() => {
+    // Read and publish the saved appearance before the browser paints Settings.
+    // This prevents the default/system theme from flashing before a saved Light
+    // or Dark preference is restored from local storage.
     try {
       const savedValues = readLocalSettings();
-      if (savedValues.fontFamily === "System") savedValues.fontFamily = "System UI";
+      savedValues.fontFamily = "Apostrophe Sans";
+      const preference = String(savedValues.appearanceTheme ?? "System default");
+      const resolvedTheme = preference === "Dark"
+        ? "Dark"
+        : preference === "Light"
+          ? "Light"
+          : window.matchMedia?.("(prefers-color-scheme: dark)").matches
+            ? "Dark"
+            : "Light";
+      const isDark = resolvedTheme === "Dark";
+      const pageBackground = isDark ? "#09090b" : "#ffffff";
+      const pageForeground = isDark ? "#f4f4f5" : "#171717";
+      document.documentElement.setAttribute("data-scessaai-app-theme", resolvedTheme);
+      document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+      document.documentElement.style.backgroundColor = pageBackground;
+      document.body.style.backgroundColor = pageBackground;
+      document.body.style.color = pageForeground;
       setValues(savedValues);
-      setFontDraft(String(savedValues.fontFamily ?? "System UI"));
+      setSystemDark(window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
+      onAccentColorChange?.(String(savedValues.accentColor ?? "#2563eb"));
+      setSettingsThemeReady(true);
     } catch {
-      // Settings still work for the current session.
+      // Keep the current app-wide theme when local preference data is unavailable.
+      const resolvedTheme = document.documentElement.getAttribute("data-scessaai-app-theme") === "Dark" ? "Dark" : "Light";
+      const isDark = resolvedTheme === "Dark";
+      document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+      document.documentElement.style.backgroundColor = isDark ? "#09090b" : "#ffffff";
+      document.body.style.backgroundColor = isDark ? "#09090b" : "#ffffff";
+      document.body.style.color = isDark ? "#f4f4f5" : "#171717";
+      setSettingsThemeReady(true);
     }
-  }, [open]);
+  }, [onAccentColorChange, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -1122,29 +1291,80 @@ export default function SettingsSheet({
         ...localSettings,
         parentalControls: normalizeParentalControls(localSettings.parentalControls),
       };
-      if (nextValues.fontFamily === "System") nextValues.fontFamily = "System UI";
+      nextValues.fontFamily = "Apostrophe Sans";
       setValues(nextValues);
-      setFontDraft(String(nextValues.fontFamily ?? "System UI"));
+      onAccentColorChange?.(String(nextValues.accentColor ?? "#2563eb"));
       setParentLinkStatus({ status: "none", email: null });
       setParentEmail("");
     } catch {
       // The in-memory defaults remain available if local storage is unavailable.
-    } finally {
-      setSettingsLoading(false);
     }
   }, [open]);
 
   useEffect(() => {
-    if (!open || selectedItem !== "Usage and analytics") return;
+    const syncCurrentDay = () => {
+      const now = new Date();
+      setUsageToday((current) => current.toDateString() === now.toDateString() ? current : now);
+    };
+
+    const interval = window.setInterval(syncCurrentDay, 60_000);
+    window.addEventListener("focus", syncCurrentDay);
+    document.addEventListener("visibilitychange", syncCurrentDay);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", syncCurrentDay);
+      document.removeEventListener("visibilitychange", syncCurrentDay);
+    };
+  }, []);
+
+  // Opening Usage & Limits always starts on today's date, so the current-day
+  // bar is selected by default. Manual historical navigation remains intact
+  // while the user stays on this setting.
+  useEffect(() => {
+    if (selectedItem !== "Usage & Limits") return;
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = today.getMonth();
+    setUsageChartYear(year);
+    setUsageChartMonth(month);
+    setSelectedUsageDate(`${year}-${String(month + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`);
+  }, [selectedItem]);
+
+  // When a new calendar month begins, advance the graph automatically only
+  // if the user was following the previous current month. This unlocks the
+  // previous-month control as soon as that month has actually elapsed, while
+  // preserving deliberate browsing of older history.
+  useEffect(() => {
+    const currentYear = usageToday.getFullYear();
+    const currentMonth = usageToday.getMonth();
+    const previousMonth = lastObservedUsageMonthRef.current;
+
+    if (currentYear === previousMonth.year && currentMonth === previousMonth.month) return;
+
+    const wasFollowingLatestMonth =
+      usageChartYear === previousMonth.year && usageChartMonth === previousMonth.month;
+
+    lastObservedUsageMonthRef.current = { year: currentYear, month: currentMonth };
+
+    if (wasFollowingLatestMonth) {
+      setUsageChartYear(currentYear);
+      setUsageChartMonth(currentMonth);
+      setSelectedUsageDate(
+        `${currentYear}-${String(currentMonth + 1).padStart(2, "0")}-${String(usageToday.getDate()).padStart(2, "0")}`,
+      );
+    }
+  }, [usageToday, usageChartYear, usageChartMonth]);
+
+  useEffect(() => {
+    if (!open || selectedItem !== "Usage & Limits") return;
+    // Live analytics remain empty until a verified usage-data endpoint is connected.
     setUsageSnapshot(null);
     setUsageLoading(false);
-    setUsageError("Usage data is disconnected while Settings is being redesigned. No account usage is being requested.");
   }, [open, selectedItem]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const update = () => setSystemDark(media.matches);
-    update();
     media.addEventListener?.("change", update);
     return () => media.removeEventListener?.("change", update);
   }, []);
@@ -1161,7 +1381,6 @@ export default function SettingsSheet({
           setFloatingOptionMenu(null);
           return;
         }
-        const hasFloatingSheet = floatingSheetOpenRef.current;
         setReportOpen(false);
             setDataDialog(null);
         setAgeOpen(false);
@@ -1172,7 +1391,7 @@ export default function SettingsSheet({
         setEditingAccountField(null);
         setProfileEditorOpen(false);
         setProfileShapeOpen(false);
-        if (!hasFloatingSheet) onClose();
+        // Settings is a full page; Escape only dismisses nested panels.
       }
     };
 
@@ -1182,23 +1401,26 @@ export default function SettingsSheet({
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKey);
     };
-  }, [open, onClose, floatingOptionMenu]);
+  }, [open, floatingOptionMenu]);
 
-  useEffect(() => {
-    if (!mounted) return;
-
+  useLayoutEffect(() => {
     const root = document.documentElement;
 
     // Appearance is an app-wide preference. Settings resolves "System default"
     // through the theme value above, then publishes the resolved theme on the
     // document root so ChatPage and other app surfaces can respond consistently.
-    root.dataset.thinkclerkAppTheme = theme;
-    root.style.colorScheme = theme === "Dark" ? "dark" : "light";
+    const isDark = theme === "Dark";
+    const pageBackground = isDark ? "#09090b" : "#ffffff";
+    root.setAttribute("data-scessaai-app-theme", theme);
+    root.style.colorScheme = isDark ? "dark" : "light";
+    root.style.backgroundColor = pageBackground;
+    document.body.style.backgroundColor = pageBackground;
+    document.body.style.color = isDark ? "#f4f4f5" : "#171717";
 
     // Accent colour and typography remain app-wide preferences.
     root.style.setProperty("--scessaai-accent", accent);
     root.style.setProperty("--scessaai-font-family", font.family);
-    root.style.setProperty("--scessai-font-style", font.style);
+    root.style.setProperty("--scessaai-font-style", font.style);
 
     let styleTag = document.getElementById("scessaai-global-settings-style") as HTMLStyleElement | null;
     if (!styleTag) {
@@ -1220,6 +1442,14 @@ export default function SettingsSheet({
       body *:not(svg):not(path) {
         font-family: var(--scessaai-font-family) !important;
       }
+      /* Keep application controls and labels non-selectable; message text remains selectable. */
+      body, body * { -webkit-user-select: none !important; user-select: none !important; }
+      body input, body textarea, body [contenteditable="true"],
+      body .whitespace-pre-wrap, body .whitespace-pre-wrap * {
+        -webkit-user-select: text !important; user-select: text !important;
+      }
+      /* Tooltips are rendered by the chat page's viewport-level floating layer.
+         Do not create local pseudo-tooltips here; they clip and conflict. */
       [data-scessaai-font-preview="true"],
       [data-scessaai-font-preview="true"] * {
         font-family: var(--scessaai-preview-font-family) !important;
@@ -1375,31 +1605,31 @@ export default function SettingsSheet({
       }
 
       /* Composer icon actions follow the same hover-only bubble behaviour. */
-      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"],
-      [data-scessaai-app-theme="Light"] body button[aria-label="Send message"],
+      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button),
+      [data-scessaai-app-theme="Light"] body button[aria-label="Send message"]:not(.scessa-multiaction-button),
       [data-scessaai-app-theme="Light"] body button[aria-label="Pause generation"],
-      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"],
-      [data-scessaai-app-theme="Dark"] body button[aria-label="Send message"],
+      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button),
+      [data-scessaai-app-theme="Dark"] body button[aria-label="Send message"]:not(.scessa-multiaction-button),
       [data-scessaai-app-theme="Dark"] body button[aria-label="Pause generation"] {
         background: transparent !important;
         border-color: transparent !important;
         box-shadow: none !important;
         opacity: 1 !important;
       }
-      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"],
-      [data-scessaai-app-theme="Light"] body button[aria-label="Send message"],
+      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button),
+      [data-scessaai-app-theme="Light"] body button[aria-label="Send message"]:not(.scessa-multiaction-button),
       [data-scessaai-app-theme="Light"] body button[aria-label="Pause generation"] {
         color: #27272a !important;
       }
-      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"],
-      [data-scessaai-app-theme="Dark"] body button[aria-label="Send message"],
+      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button),
+      [data-scessaai-app-theme="Dark"] body button[aria-label="Send message"]:not(.scessa-multiaction-button),
       [data-scessaai-app-theme="Dark"] body button[aria-label="Pause generation"] {
         color: #f4f4f5 !important;
       }
-      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"]:hover,
+      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button):hover,
       [data-scessaai-app-theme="Light"] body button[aria-label="Send message"]:hover,
       [data-scessaai-app-theme="Light"] body button[aria-label="Pause generation"]:hover,
-      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"]:focus-visible,
+      [data-scessaai-app-theme="Light"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button):focus-visible,
       [data-scessaai-app-theme="Light"] body button[aria-label="Send message"]:focus-visible,
       [data-scessaai-app-theme="Light"] body button[aria-label="Pause generation"]:focus-visible {
         background: #ffffff !important;
@@ -1408,10 +1638,10 @@ export default function SettingsSheet({
         color: #18181b !important;
         opacity: 1 !important;
       }
-      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"]:hover,
+      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button):hover,
       [data-scessaai-app-theme="Dark"] body button[aria-label="Send message"]:hover,
       [data-scessaai-app-theme="Dark"] body button[aria-label="Pause generation"]:hover,
-      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"]:focus-visible,
+      [data-scessaai-app-theme="Dark"] body button[aria-label="Live voice"]:not(.scessa-multiaction-button):focus-visible,
       [data-scessaai-app-theme="Dark"] body button[aria-label="Send message"]:focus-visible,
       [data-scessaai-app-theme="Dark"] body button[aria-label="Pause generation"]:focus-visible {
         background: #202023 !important;
@@ -1425,7 +1655,7 @@ export default function SettingsSheet({
       [data-message-role="user"],
       [data-role="user-message"],
       [class*="user-message-bubble"] {
-        background-color: var(--thinkclerk-accent) !important;
+        background-color: var(--scessaai-accent) !important;
         color: white !important;
       }
       .user-message-bubble *,
@@ -1436,7 +1666,7 @@ export default function SettingsSheet({
       .composer-send-button,
       [data-testid="composer-send"],
       [data-testid="send-button"],
-      button[aria-label="Send message"],
+      button[aria-label="Send message"]:not(.scessa-multiaction-button),
       button[aria-label="Send"],
       button[title="Send message"] {
         background-color: transparent !important;
@@ -1457,37 +1687,47 @@ export default function SettingsSheet({
     };
   }, [mounted, theme, accent, font.family, font.style]);
 
-  const selectedPage = useMemo(() => {
-    for (const group of GROUPS) {
-      if ((group.items as readonly string[]).includes(selectedItem)) {
-        return selectedItem;
+  useEffect(() => {
+    if (!mounted) return;
+    const applyTooltips = (root: ParentNode) => {
+      root.querySelectorAll<HTMLButtonElement>("button").forEach((element) => {
+        if (element.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) return;
+        const label = (element.getAttribute("aria-label") || element.getAttribute("title") || "").trim();
+        if (!element.hasAttribute("data-scessaai-tooltip") && !label) return;
+        if (label) element.setAttribute("data-scessaai-tooltip", label);
+        if (element.hasAttribute("title")) element.removeAttribute("title");
+      });
+    };
+    applyTooltips(document);
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === "childList") record.addedNodes.forEach((node) => {
+          if (node instanceof HTMLElement) {
+            if (node.matches("button") && !node.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) {
+              const label = (node.getAttribute("aria-label") || node.getAttribute("title") || "").trim();
+              if (label) { node.setAttribute("data-scessaai-tooltip", label); node.removeAttribute("title"); }
+            }
+            applyTooltips(node);
+          }
+        });
+        if (record.type === "attributes" && record.target instanceof HTMLElement) {
+          const node = record.target;
+          if (node.matches("button") && node.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) continue;
+          const label = (node.getAttribute("aria-label") || node.getAttribute("title") || "").trim();
+          if (label) { node.setAttribute("data-scessaai-tooltip", label); node.removeAttribute("title"); }
+        }
       }
-    }
-    return "Personalisation";
-  }, [selectedItem]);
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label", "title"] });
+    return () => observer.disconnect();
+  }, [mounted]);
 
-  if (!open) return null;
 
-  function saveSettings() {
-    const nextValues: SettingsValues = { ...values, fontFamily: fontDraft };
-    setValues(nextValues);
-
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextValues));
-      window.localStorage.setItem(
-        PARENTAL_CONTROLS_STORAGE_KEY,
-        JSON.stringify(normalizeParentalControls(nextValues.parentalControls)),
-      );
-      setNotice("Settings saved on this device. Cloud sync is currently disconnected.");
-    } catch {
-      setNotice("Settings are active for this session, but this browser could not save them.");
-    }
-  }
 
   function resetSettings() {
     const defaults = { ...DEFAULT_VALUES };
     setValues(defaults);
-    setFontDraft("System UI");
+    onAccentColorChange?.(String(defaults.accentColor ?? "#2563eb"));
 
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
@@ -1569,7 +1809,7 @@ export default function SettingsSheet({
         <SettingRow label="Advanced" description="Configure search, history, and response preferences.">
           <button
             type="button"
-            onClick={() => setActiveSubPage("advanced")}
+            onClick={() => navigateToSetting("Personalisation", "advanced")}
             className="flex h-10 w-10 items-center justify-center rounded-full transition hover:bg-neutral-100"
             aria-label="Open advanced settings"
           >
@@ -1595,7 +1835,7 @@ export default function SettingsSheet({
       <>
         <button
           type="button"
-          onClick={() => setActiveSubPage("main")}
+          onClick={() => navigateToSetting("Personalisation", "main")}
           className="mb-4 flex items-center gap-2 rounded-full px-3 py-2 text-[13px] text-neutral-500 transition hover:bg-neutral-100"
         >
           <Icon name="back" size={16} /> Back
@@ -1768,7 +2008,7 @@ export default function SettingsSheet({
                 key={option.value}
                 aria-pressed={selected}
                 onClick={() => setValue("accentColor", option.value)}
-                className="flex flex-col items-center gap-2 rounded-[18px] p-3 transition hover:bg-neutral-50"
+                className="settings-option-bubble flex flex-col items-center gap-2 rounded-[17px] p-3 transition-colors"
               >
                 <span
                   className="flex h-9 w-9 items-center justify-center rounded-full"
@@ -1785,7 +2025,7 @@ export default function SettingsSheet({
             );
           })}
         </div>
-        <div className="mt-4 flex items-center justify-between gap-3 px-3 py-2">
+        <div className="settings-option-bubble mt-3 flex items-center justify-between gap-3 rounded-[17px] px-4 py-3">
           <label htmlFor="custom-accent-color" className="text-[13px]">Custom colour</label>
           <input
             id="custom-accent-color"
@@ -1801,39 +2041,21 @@ export default function SettingsSheet({
   }
 
   function renderFonts() {
-    const previewFont = FONTS.find((item) => item.label === fontDraft) ?? FONTS[0];
-    const appliedFont = FONTS.find((item) => item.label === fontName) ?? FONTS[0];
-
     return (
       <>
         <SettingRow
-          label="Font style"
-          description="Choose a font for ScessaAI. Preview it here before saving your settings."
+          label="App-wide font"
+          description="Apostrophe Sans SemiBold is applied consistently across ScessaAI, including the chat, settings, navigation, and plugins interface."
         >
-          <PillSelect
-            label="Font style"
-            value={previewFont.label}
-            className="w-full max-w-[240px]"
-            isOpen={floatingOptionMenu?.id === "font-style"}
-            onOpen={(event) => openFloatingOptionMenu(event, {
-              id: "font-style", ariaLabel: "Font style options", value: previewFont.label,
-              options: FONTS.map((item) => ({ label: item.label })),
-              onSelect: (next) => setFontDraft(next), panelWidth: 245, panelMaxHeight: 430,
-            })}
-          />
+          <span className="tc-control inline-flex h-[42px] w-full max-w-[240px] items-center rounded-full border border-neutral-200 bg-white px-4 text-[13px] font-medium">
+            Apostrophe Sans
+          </span>
         </SettingRow>
-
-        <div className="px-3 pt-3" data-thinkclerk-font-preview="true" style={{
-          ["--scessaai-preview-font-family" as string]: previewFont.family,
-          ["--scessaai-preview-font-style" as string]: previewFont.style,
-        }}>
-          <p className="text-[23px] leading-relaxed">ThinkClerk helps you think, learn, and create.</p>
+        <div className="px-4 pt-5" style={{ fontFamily: '"Apostrophe Sans", Arial, sans-serif' }}>
+          <p className="text-[23px] leading-relaxed">ScessaAI helps you think, learn, and create.</p>
           <p className="mt-2 text-[13px] leading-6 text-neutral-500">The quick brown fox jumps over the lazy dog. 0123456789</p>
           <p className="mt-2 text-[13px] leading-6">Aa Bb Cc Dd Ee · 1234567890</p>
         </div>
-        <p className="px-3 pt-3 text-[11px] leading-5 text-neutral-400">
-          Preview: {previewFont.label}. {fontDraft === fontName ? "This is the font currently applied across ThinkClerk." : `Your current app font is ${appliedFont.label}. Press Save at the top of Settings to apply ${previewFont.label} across ScessaAI.`}
-        </p>
       </>
     );
   }
@@ -1841,175 +2063,449 @@ export default function SettingsSheet({
   function renderUsage() {
     const usage = usageSnapshot;
     const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-    const moneyFormat = new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 4,
+    const dateKey = (year: number, monthIndex: number, day: number) =>
+      `${year}-${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const today = usageToday;
+    const todayYear = today.getFullYear();
+    const todayMonth = today.getMonth();
+    const todayDay = today.getDate();
+    const todayKey = dateKey(todayYear, todayMonth, todayDay);
+    const currentMonthPrefix = dateKey(todayYear, todayMonth, 1).slice(0, 7);
+
+    // Use the ScessaAI first-tracked date for this UID, not Firebase Auth's
+    // creationTime, which can predate ScessaAI for migrated identities.
+    const trackedStartDate = user && usageHistoryStart && usageHistoryStart.uid === user.uid
+      ? usageHistoryStart.date
+      : null;
+    const parsedCreationDate = trackedStartDate
+      ? new Date(`${trackedStartDate}T12:00:00`)
+      : null;
+    const hasValidCreationDate = Boolean(
+      authReady && user && parsedCreationDate && Number.isFinite(parsedCreationDate.getTime()),
+    );
+    const accountCreatedDate = hasValidCreationDate ? parsedCreationDate as Date : null;
+    const firstAvailableYear = accountCreatedDate?.getFullYear() ?? todayYear;
+    const firstAvailableMonth = accountCreatedDate?.getMonth() ?? todayMonth;
+    const firstAvailableDay = accountCreatedDate?.getDate() ?? todayDay;
+    const firstAvailableMonthIndex = firstAvailableYear * 12 + firstAvailableMonth;
+    const currentMonthIndex = todayYear * 12 + todayMonth;
+    const displayedMonthIndex = usageChartYear * 12 + usageChartMonth;
+
+    const monthName = new Date(usageChartYear, usageChartMonth, 1).toLocaleDateString(undefined, {
+      month: "long",
     });
-    const formatMoney = (amount: number | null | undefined) =>
-      amount === null || amount === undefined || !Number.isFinite(amount)
-        ? "—"
-        : moneyFormat.format(amount);
-    const daily = usage?.daily ?? [];
-    const maxDailyTokens = Math.max(1, ...daily.map((item) => item.totalTokens));
-    const monthLabel = usage?.month
-      ? new Date(`${usage.month}-01T00:00:00Z`).toLocaleDateString(undefined, {
-          month: "long",
-          year: "numeric",
-          timeZone: "UTC",
+    const daysInMonth = new Date(usageChartYear, usageChartMonth + 1, 0).getDate();
+    const atCurrentMonth = displayedMonthIndex >= currentMonthIndex;
+    const atFutureMonth = displayedMonthIndex > currentMonthIndex;
+    // Do not allow scrolling before the account's creation month. The first
+    // previous-month view becomes available only after a later month begins.
+    const atOldestMonth = !hasValidCreationDate || displayedMonthIndex <= firstAvailableMonthIndex;
+    const monthIsWithinAccountLifetime = hasValidCreationDate &&
+      displayedMonthIndex >= firstAvailableMonthIndex &&
+      displayedMonthIndex <= currentMonthIndex;
+    const firstVisibleDay = monthIsWithinAccountLifetime &&
+      usageChartYear === firstAvailableYear && usageChartMonth === firstAvailableMonth
+      ? firstAvailableDay
+      : 1;
+    // Render every calendar date from the account's first tracked day through
+    // the end of the displayed month. Future dates in the current month remain
+    // visible as empty placeholders, but cannot be selected or show usage.
+    const lastVisibleDay = daysInMonth;
+
+    const usageByDate = new Map<string, UsageDailyEntry>();
+    (usage?.daily ?? []).forEach((entry) => usageByDate.set(entry.date.slice(0, 10), entry));
+
+    const monthDays = monthIsWithinAccountLifetime && lastVisibleDay >= firstVisibleDay
+      ? Array.from({ length: lastVisibleDay - firstVisibleDay + 1 }, (_, index) => {
+          const day = firstVisibleDay + index;
+          const date = dateKey(usageChartYear, usageChartMonth, day);
+          return {
+            date,
+            day,
+            entry: usageByDate.get(date),
+            isFuture: date > todayKey,
+          };
         })
-      : "Current month";
-    const hasLimit = usage?.monthlyLimitUsd !== null && usage?.monthlyLimitUsd !== undefined && usage.monthlyLimitUsd > 0;
-    const hasCost = usage?.usedUsd !== null && usage?.usedUsd !== undefined;
-    const hasRemaining = usage?.remainingUsd !== null && usage?.remainingUsd !== undefined;
-    const usagePercent = hasLimit && hasCost
-      ? Math.min(100, Math.max(0, (usage!.usedUsd! / usage!.monthlyLimitUsd!) * 100))
+      : [];
+
+    const selectedDay = monthDays.find((item) => item.date === selectedUsageDate && !item.isFuture)
+      ?? (atCurrentMonth ? monthDays.find((item) => item.date === todayKey) : null)
+      ?? monthDays.find((item) => !item.isFuture)
+      ?? null;
+    const selectedEntry = selectedDay?.entry;
+    const selectedTokens = selectedEntry?.totalTokens ?? 0;
+    const maxDailyTokens = Math.max(1, ...monthDays.map((item) => item.entry?.totalTokens ?? 0));
+
+    // Daily Usage is deliberately independent from the month being browsed above.
+    // Its value always describes today's usage, measured against the recorded
+    // usage accumulated in the current calendar month.
+    const accountCreatedKey = accountCreatedDate
+      ? dateKey(accountCreatedDate.getFullYear(), accountCreatedDate.getMonth(), accountCreatedDate.getDate())
+      : null;
+    const currentMonthEntries = (usage?.daily ?? []).filter((entry) => {
+      const entryDate = entry.date.slice(0, 10);
+      return entry.date.slice(0, 7) === currentMonthPrefix &&
+        entryDate <= todayKey &&
+        (!accountCreatedKey || entryDate >= accountCreatedKey);
+    });
+    const currentMonthRecordedTokens = currentMonthEntries.reduce((sum, entry) => sum + entry.totalTokens, 0);
+    const todayEntry = usageByDate.get(todayKey);
+    const todayTokens = todayEntry?.totalTokens ?? 0;
+    const todayUsagePercent = todayEntry && currentMonthRecordedTokens > 0
+      ? Math.min(100, (todayTokens / currentMonthRecordedTokens) * 100)
       : null;
 
+    const pluginUsage = (usage?.byFeature ?? []).filter((item) =>
+      /plugin/i.test(`${item.id} ${item.label}`),
+    );
+    const maxPluginUsage = Math.max(1, ...pluginUsage.map((item) => item.totalTokens));
+    const monthlyLabel = new Date(usageChartYear, usageChartMonth, 1).toLocaleDateString(undefined, {
+      month: "long",
+      year: "numeric",
+    });
+    const yearOptions = hasValidCreationDate
+      ? Array.from(
+          { length: Math.max(1, todayYear - firstAvailableYear + 1) },
+          (_, index) => todayYear - index,
+        )
+      : [todayYear];
+
+    const defaultDayForMonth = (year: number, month: number) => {
+      if (year === firstAvailableYear && month === firstAvailableMonth) return firstAvailableDay;
+      if (year === todayYear && month === todayMonth) return todayDay;
+      return 1;
+    };
+
+    const moveMonth = (offset: number) => {
+      if (!hasValidCreationDate) return;
+      const next = new Date(usageChartYear, usageChartMonth + offset, 1);
+      const nextIndex = next.getFullYear() * 12 + next.getMonth();
+      if (nextIndex < firstAvailableMonthIndex || nextIndex > currentMonthIndex) return;
+      setUsageChartYear(next.getFullYear());
+      setUsageChartMonth(next.getMonth());
+      setSelectedUsageDate(dateKey(
+        next.getFullYear(),
+        next.getMonth(),
+        defaultDayForMonth(next.getFullYear(), next.getMonth()),
+      ));
+    };
+
+    const changeYear = (year: number) => {
+      if (!hasValidCreationDate) return;
+      const minimumMonth = year === firstAvailableYear ? firstAvailableMonth : 0;
+      const maximumMonth = year === todayYear ? todayMonth : 11;
+      const nextMonth = Math.max(minimumMonth, Math.min(maximumMonth, usageChartMonth));
+      setUsageChartYear(year);
+      setUsageChartMonth(nextMonth);
+      setSelectedUsageDate(dateKey(year, nextMonth, defaultDayForMonth(year, nextMonth)));
+    };
+
+    const formatSelectedDay = selectedDay
+      ? new Date(usageChartYear, usageChartMonth, selectedDay.day).toLocaleDateString(undefined, {
+          day: "numeric",
+          month: "short",
+        })
+      : "—";
+    const todayLabel = today.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    const hoveredDay = hoveredUsageDate
+      ? monthDays.find((item) => item.date === hoveredUsageDate) ?? null
+      : null;
+    const hoveredEntry = hoveredDay?.entry;
+    const hoveredDateLabel = hoveredDay
+      ? new Date(usageChartYear, usageChartMonth, hoveredDay.day).toLocaleDateString(undefined, {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })
+      : "";
+
+    const showUsageTooltip = (date: string, element: HTMLElement) => {
+      const item = monthDays.find((day) => day.date === date);
+      if (!item) return;
+      const rect = element.getBoundingClientRect();
+      const tooltipWidth = 190;
+      const tooltipHeight = 78;
+      const left = Math.max(tooltipWidth / 2 + 8, Math.min(
+        rect.left + rect.width / 2,
+        window.innerWidth - tooltipWidth / 2 - 8,
+      ));
+      const placement = rect.top >= tooltipHeight + 16 ? "above" : "below";
+      const top = placement === "above"
+        ? Math.max(8, rect.top - 8)
+        : Math.min(window.innerHeight - tooltipHeight - 8, rect.bottom + 8);
+      setUsageTooltipPosition({ top, left, placement });
+      setHoveredUsageDate(date);
+    };
+
     return (
-      <div className="space-y-5">
-        <GeneralSection
-          title="Monthly usage"
-          description="Usage data is temporarily disconnected. No live account or provider usage is loaded in this Settings version."
-        >
-          {!user && authReady && !usageError ? (
-            <div className="rounded-[18px] border border-neutral-200 p-4 text-[13px] leading-6 text-neutral-500">
-              Usage data is disconnected while Settings is being redesigned. No account usage is being requested.
-            </div>
-          ) : usageLoading ? (
-            <div className="space-y-4 rounded-[18px] border border-neutral-200 p-4" aria-label="Loading usage" aria-busy="true">
-              <div className="h-4 w-32 animate-pulse rounded bg-neutral-200" />
-              <div className="h-7 w-2/3 animate-pulse rounded bg-neutral-200" />
-              <div className="h-2 w-full animate-pulse rounded-full bg-neutral-200" />
-            </div>
-          ) : usageError ? (
-            <div className="rounded-[18px] border border-red-200 p-4">
-              <p className="text-[13px] leading-5 text-red-600">{usageError}</p>
-              <button
-                type="button"
-                onClick={() => setUsageError("Usage data is disconnected. Reconnect it after the Settings redesign is complete.")}
-                className="mt-3 inline-flex items-center gap-2 rounded-full border border-neutral-200 px-4 py-2 text-[12px] font-medium transition hover:bg-neutral-50"
-              >
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-neutral-100 text-neutral-600">
-                  <Icon name="refresh" size={13} />
+      <div className="space-y-6">
+        <GeneralSection title="Monthly usage" description="Select any available day to inspect its recorded usage. Your history starts on the date your ScessaAI account was created.">
+          <div data-scessaai-no-tooltip className="rounded-[20px] p-3 sm:p-5">
+            <div className="relative mb-5 flex min-h-[42px] items-center justify-between gap-2">
+              <div className="min-w-0 pr-2">
+                <p className="truncate text-[13px] font-semibold">{monthName}</p>
+              </div>
+
+              <div className={`absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full border px-4 py-2 sm:flex ${theme === "Dark" ? "border-neutral-700 bg-neutral-800" : "border-neutral-200 bg-white"}`} aria-live="polite">
+                <span className="whitespace-nowrap text-[11px] text-neutral-500">{formatSelectedDay}</span>
+                <span className="h-3 w-px bg-neutral-300 dark:bg-neutral-600" />
+                <span className="whitespace-nowrap text-[12px] font-semibold tabular-nums">
+                  {selectedEntry
+                    ? `${numberFormat.format(selectedTokens)} tokens`
+                    : "No usage recorded"}
                 </span>
-                Retry
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4 rounded-[20px] border border-neutral-200 p-4 sm:p-5">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <p className="text-[12px] text-neutral-500">Monthly limit</p>
-                  <p className="mt-1 text-[23px] font-semibold tabular-nums">{formatMoney(usage?.monthlyLimitUsd)}</p>
-                </div>
-                <div>
-                  <p className="text-[12px] text-neutral-500">Used</p>
-                  <p className="mt-1 text-[23px] font-semibold tabular-nums">{formatMoney(usage?.usedUsd)}</p>
-                  <p className="mt-1 text-[10px] leading-4 text-neutral-400">
-                    {usage?.costCoverage === "complete"
-                      ? "Complete provider-reported cost"
-                      : usage?.costCoverage === "partial"
-                        ? "Partial provider-reported cost"
-                        : usage?.costCoverage === "unknown"
-                          ? "Historical cost coverage unknown"
-                          : "No provider cost reported"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[12px] text-neutral-500">Remaining</p>
-                  <p className="mt-1 text-[23px] font-semibold tabular-nums" style={{ color: accent }}>{formatMoney(usage?.remainingUsd)}</p>
-                </div>
               </div>
 
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-3 text-[11px] text-neutral-500">
-                  <span>Monthly limit usage</span>
-                  <span>{usagePercent === null ? "—" : `${usagePercent.toFixed(1)}%`}</span>
-                </div>
-                <div className="h-2.5 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700" aria-label="Monthly usage progress">
-                  {usagePercent !== null ? (
-                    <div className="h-full rounded-full transition-[width]" style={{ width: `${usagePercent}%`, backgroundColor: accent }} />
-                  ) : (
-                    <div className="h-full w-full rounded-full border border-dashed border-neutral-400 bg-transparent" />
-                  )}
-                </div>
-                <p className="mt-2 text-[10px] leading-5 text-neutral-400">
-                  {hasLimit && hasCost
-                    ? "Based on provider-reported cost and the configured monthly limit."
-                    : "Monthly limit and usage values will appear here when verified account and provider data are available."}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-3">
-                <div>
-                  <p className="text-[12px] font-medium">{numberFormat.format(usage?.requestCount ?? 0)} successful requests</p>
-                  <p className="mt-1 text-[10px] text-neutral-400">{numberFormat.format(usage?.totalTokens ?? 0)} total tokens recorded</p>
-                </div>
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setUsageError("Usage data is disconnected. Reconnect it after the Settings redesign is complete.")}
-                  className="inline-flex items-center gap-2 rounded-full border border-neutral-200 px-3 py-2 text-[11px] font-medium transition hover:bg-neutral-500/5"
+                  aria-label="Previous month"
+                  title="Previous month"
+                  disabled={atOldestMonth}
+                  onClick={() => moveMonth(-1)}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-30 ${theme === "Dark" ? "hover:bg-neutral-700" : "hover:bg-neutral-200"}`}
                 >
-                  <Icon name="refresh" size={13} /> Refresh usage
+                  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next month"
+                  title="Next month"
+                  disabled={atCurrentMonth || atFutureMonth}
+                  onClick={() => moveMonth(1)}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-30 ${theme === "Dark" ? "hover:bg-neutral-700" : "hover:bg-neutral-200"}`}
+                >
+                  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Usage chart year"
+                  aria-haspopup="listbox"
+                  aria-expanded={floatingOptionMenu?.id === "usage-year"}
+                  onClick={(event) => openFloatingOptionMenu(event, {
+                    id: "usage-year",
+                    ariaLabel: "Usage chart year",
+                    value: String(usageChartYear),
+                    options: yearOptions.map((year) => ({ label: String(year) })),
+                    onSelect: (value) => changeYear(Number(value)),
+                    panelWidth: 86,
+                    panelMaxHeight: 240,
+                  })}
+                  className={`tc-control inline-flex h-8 min-w-[68px] items-center justify-center rounded-full border px-3 text-[11px] font-medium outline-none transition disabled:cursor-default disabled:opacity-50 ${theme === "Dark" ? "border-neutral-700 bg-neutral-800 text-neutral-100 hover:border-neutral-600" : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-300"}`}
+                >
+                  {usageChartYear}
                 </button>
               </div>
             </div>
+
+            <div className="mb-3 flex justify-center sm:hidden">
+              <div className={`flex max-w-full items-center gap-2 rounded-full border px-4 py-2 ${theme === "Dark" ? "border-neutral-700 bg-neutral-800" : "border-neutral-200 bg-white"}`} aria-live="polite">
+                <span className="whitespace-nowrap text-[11px] text-neutral-500">{formatSelectedDay}</span>
+                <span className="h-3 w-px bg-neutral-300 dark:bg-neutral-600" />
+                <span className="truncate text-[11px] font-semibold tabular-nums">
+                  {selectedEntry ? `${numberFormat.format(selectedTokens)} tokens` : "No usage recorded"}
+                </span>
+              </div>
+            </div>
+
+            {monthDays.length > 0 ? (
+              <div className="overflow-x-auto pb-1 [scrollbar-width:thin]">
+                <div className="flex h-[158px] min-w-[620px] items-end gap-1.5 border-b border-neutral-200 px-1 dark:border-neutral-700 sm:gap-2">
+                  {monthDays.map(({ date, day, entry, isFuture }) => {
+                    const value = entry?.totalTokens ?? 0;
+                    const active = selectedDay?.date === date;
+                    // Empty dates keep a visible neutral placeholder column; this
+                    // is a calendar slot, not an invented usage value.
+                    const height = value > 0 ? Math.max(7, (value / maxDailyTokens) * 100) : 10;
+                    return (
+                      <button
+                        key={date}
+                        type="button"
+                        aria-disabled={isFuture}
+                        aria-label={isFuture
+                          ? `${date}: Not available yet`
+                          : `${date}: ${entry ? `${numberFormat.format(value)} tokens, ${numberFormat.format(entry.requestCount)} requests` : "No usage recorded"}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (!isFuture) {
+                            setSelectedUsageDate(date);
+                          }
+                        }}
+                        onFocus={(event) => showUsageTooltip(date, event.currentTarget)}
+                        onBlur={() => setHoveredUsageDate(null)}
+                        className={`relative group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2 rounded-t-md px-0.5 pt-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${isFuture ? "cursor-default" : "cursor-pointer"}`}
+                        style={{ ["--tw-ring-color" as string]: accent }}
+                      >
+                        <span className="flex w-full flex-1 items-end justify-center">
+                          <span
+                            onPointerEnter={(event) => showUsageTooltip(date, event.currentTarget)}
+                            onPointerLeave={() => setHoveredUsageDate(null)}
+                            data-usage-date-target="true"
+                            className="w-full max-w-[22px] rounded-full transition-[height,opacity] duration-150"
+                            style={{
+                              height: `${height}%`,
+                              backgroundColor: accent,
+                              opacity: isFuture ? 0.12 : active ? 1 : value > 0
+                                ? Math.max(0.58, 0.58 + (value / maxDailyTokens) * 0.32)
+                                : 0.24,
+                              minHeight: 5,
+                            }}
+                          />
+                        </span>
+                        <span
+                          onPointerEnter={(event) => showUsageTooltip(date, event.currentTarget)}
+                          onPointerLeave={() => setHoveredUsageDate(null)}
+                          data-usage-date-target="true"
+                          className={`pb-2 text-[9px] tabular-nums ${active ? "font-semibold" : isFuture ? "text-neutral-400/60" : "text-neutral-500"}`}
+                          style={active ? { color: accent } : undefined}
+                        >{day}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className={`flex min-h-[158px] items-center justify-center rounded-[16px] px-5 text-center text-[12px] text-neutral-500 ${theme === "Dark" ? "bg-neutral-800/60" : "bg-neutral-100"}`}>
+                {!authReady
+                  ? "Checking your account creation date…"
+                  : !user
+                    ? "Sign in to view your account usage history."
+                    : !accountCreatedDate
+                      ? "Your account creation date is unavailable, so usage history cannot be displayed yet."
+                      : displayedMonthIndex < firstAvailableMonthIndex
+                        ? "There was no ScessaAI account activity before your account was created."
+                        : "No dates are available in this month."}
+              </div>
+            )}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-500">
+              <span>{monthlyLabel} · {monthDays.length} calendar dates</span>
+              <span>{usageLoading ? "Loading usage…" : usage?.daily?.length ? "Recorded token usage" : "No live usage data connected · no sample values shown"}</span>
+            </div>
+          </div>
+          {mounted && hoveredDay && createPortal(
+            <div
+              role="tooltip"
+              className={`pointer-events-none fixed z-[1200] w-[190px] -translate-x-1/2 ${usageTooltipPosition.placement === "above" ? "-translate-y-full" : ""} rounded-[14px] border px-3 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.16)] ${theme === "Dark" ? "border-neutral-700 bg-neutral-900 text-neutral-100" : "border-neutral-200 bg-white text-neutral-900"}`}
+              style={{ top: usageTooltipPosition.top, left: usageTooltipPosition.left }}
+            >
+              <p className="text-[11px] font-semibold leading-4">{hoveredDateLabel}</p>
+              <div className="mt-1.5 flex items-center justify-between gap-3 text-[11px]">
+                <span className="text-neutral-500">Usage</span>
+                <span className="font-semibold tabular-nums">
+                  {hoveredDay?.isFuture
+                    ? "Not available yet"
+                    : hoveredEntry
+                      ? `${numberFormat.format(hoveredEntry.totalTokens)} tokens`
+                      : "No usage recorded"}
+                </span>
+              </div>
+              {hoveredEntry && !hoveredDay?.isFuture && (
+                <div className="mt-1 flex items-center justify-between gap-3 text-[10px]">
+                  <span className="text-neutral-500">Requests</span>
+                  <span className="tabular-nums">{numberFormat.format(hoveredEntry.requestCount)}</span>
+                </div>
+              )}
+            </div>,
+            document.body,
           )}
         </GeneralSection>
 
-        <GeneralSection title="Daily usage" description="Daily token consumption will appear here after the usage connection is restored. No live usage data is loaded in this version.">
-          {usageLoading ? (
-            <div className="h-[180px] animate-pulse rounded-[18px] bg-neutral-100 dark:bg-neutral-800" />
-          ) : daily.length > 0 && daily.some((item) => item.totalTokens > 0) ? (
-            <div className="rounded-[18px] bg-neutral-50 p-3 dark:bg-neutral-800/60">
-              <div className="mb-3 flex items-center justify-between text-[11px] text-neutral-500">
-                <span>Total tokens per day</span>
-                <span>{monthLabel}</span>
+        <GeneralSection title="Daily usage" description="Always shows today's usage, regardless of the month selected in the graph.">
+          <div className="settings-option-bubble rounded-[18px] p-4 sm:p-5">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[13px] font-medium">Today · {todayLabel}</p>
+                <p className="mt-1 text-[10px] text-neutral-500">Share of this calendar month's recorded usage</p>
               </div>
-              <div className="flex h-[180px] items-end gap-1.5 overflow-x-auto pb-1">
-                {daily.map((item) => {
-                  const value = item.totalTokens;
-                  const height = value > 0 ? Math.max(5, value / maxDailyTokens * 100) : 2;
-                  return (
-                    <div key={item.date} className="flex h-full min-w-[22px] flex-1 flex-col items-center justify-end gap-2" title={`${item.date}: ${numberFormat.format(value)} tokens`}>
-                      <div className="flex w-full flex-1 items-end justify-center">
-                        <div className="w-full max-w-[22px] rounded-t-md" style={{ height: `${height}%`, backgroundColor: accent, opacity: value > 0 ? 0.86 : 0.18 }} />
-                      </div>
-                      <span className="text-[9px] text-neutral-500">{item.date.slice(-2)}</span>
+              <p className="shrink-0 text-[22px] font-semibold tabular-nums" style={{ color: accent }}>
+                {todayUsagePercent === null ? "—" : `${todayUsagePercent.toFixed(1)}%`}
+              </p>
+            </div>
+            <div className="h-3 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700" role="progressbar" aria-label="Today's share of current month's recorded usage" aria-valuemin={0} aria-valuemax={100} aria-valuenow={todayUsagePercent ?? 0}>
+              {todayUsagePercent !== null && (
+                <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${todayUsagePercent}%`, backgroundColor: accent }} />
+              )}
+            </div>
+            <p className="mt-2 text-[10px] leading-5 text-neutral-500">
+              {todayUsagePercent === null
+                ? "Today's percentage will appear when verified usage records for today and this month are connected."
+                : `${numberFormat.format(todayTokens)} tokens recorded today. This value stays on today's date while you browse historical months.`}
+            </p>
+          </div>
+        </GeneralSection>
+
+        <GeneralSection title="Plugin usage" description="Usage attributed to ScessaAI plugins and connected tools.">
+          {pluginUsage.length > 0 ? (
+            <div className="space-y-2">
+              {pluginUsage.map((item) => {
+                const percent = (item.totalTokens / maxPluginUsage) * 100;
+                return (
+                  <div key={item.id} className="settings-option-bubble rounded-[17px] p-4">
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <span className="truncate text-[13px] font-medium">{item.label}</span>
+                      <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">{numberFormat.format(item.totalTokens)} tokens</span>
                     </div>
-                  );
-                })}
-              </div>
-              <p className="mt-2 text-[10px] text-neutral-400">Day of month · input and output tokens combined</p>
+                    <div className="h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700">
+                      <div className="h-full rounded-full" style={{ width: `${percent}%`, backgroundColor: accent }} />
+                    </div>
+                    <p className="mt-2 text-[10px] text-neutral-500">{numberFormat.format(item.requestCount)} requests</p>
+                  </div>
+                );
+              })}
             </div>
           ) : (
-            <div className="rounded-[18px] border border-dashed border-neutral-300 px-4 py-8 text-center">
-              <p className="text-[12px] font-medium text-neutral-500">No daily usage recorded yet</p>
-              <p className="mt-1 text-[10px] text-neutral-400">Your chart will populate automatically after successful AI requests are recorded.</p>
+            <div className="settings-option-bubble rounded-[18px] px-4 py-7 text-center">
+              <p className="text-[13px] font-medium text-neutral-600 dark:text-neutral-300">No plugin usage recorded yet</p>
+              <p className="mt-1 text-[11px] text-neutral-500">Plugin usage will appear here when verified activity data is available.</p>
             </div>
           )}
         </GeneralSection>
 
-        <GeneralSection title="Add credit limit" description="A monthly credit limit is added only after the payment provider confirms a successful payment on the server.">
-          <div className="flex flex-col gap-3 rounded-[18px] border border-neutral-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium">Payment method</p>
-              <p className="mt-1 text-[11px] leading-5 text-neutral-500">Payment setup is not connected yet. A parent or guardian must manage billing and payment-method setup.</p>
+        <GeneralSection title="Analytics" description="A summary of your recorded ScessaAI activity.">
+          {usage ? (
+            <>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  { label: "Requests", value: numberFormat.format(usage.requestCount) },
+                  { label: "Total tokens", value: numberFormat.format(usage.totalTokens) },
+                  { label: "Input tokens", value: numberFormat.format(usage.promptTokens) },
+                  { label: "Output tokens", value: numberFormat.format(usage.completionTokens) },
+                ].map((metric) => (
+                  <div key={metric.label} className="settings-option-bubble rounded-[17px] p-4">
+                    <p className="text-[11px] text-neutral-500">{metric.label}</p>
+                    <p className="mt-2 text-[21px] font-semibold tabular-nums">{metric.value}</p>
+                  </div>
+                ))}
+              </div>
+              {usage.byModel.length > 0 && (
+                <div className="settings-option-bubble mt-3 rounded-[18px] p-4">
+                  <p className="mb-3 text-[13px] font-semibold">Usage by model</p>
+                  <div className="space-y-3">
+                    {usage.byModel.slice(0, 6).map((item) => {
+                      const maxModelTokens = Math.max(1, ...usage.byModel.map((entry) => entry.totalTokens));
+                      return (
+                        <div key={item.id}>
+                          <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px]">
+                            <span className="truncate">{item.label}</span>
+                            <span className="shrink-0 tabular-nums text-neutral-500">{numberFormat.format(item.totalTokens)}</span>
+                          </div>
+                          <div className="h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700">
+                            <div className="h-full rounded-full" style={{ width: `${(item.totalTokens / maxModelTokens) * 100}%`, backgroundColor: accent }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="settings-option-bubble rounded-[18px] px-4 py-7 text-center">
+              <p className="text-[13px] font-medium text-neutral-600 dark:text-neutral-300">Analytics will appear here</p>
+              <p className="mt-1 text-[11px] text-neutral-500">No sample activity is displayed. Connect verified usage records to populate requests, tokens, and model analytics.</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setNotice("Add Credit Limit is not available yet. A parent or guardian must configure an approved payment provider. ThinkClerk will update the limit only after the backend verifies a successful payment; no payment or credit has been added.")}
-              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-neutral-200 py-1.5 pl-2 pr-4 text-[12px] font-semibold transition hover:bg-neutral-500/5"
-            >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 text-neutral-700">
-                <span className="text-[18px] font-normal leading-none">+</span>
-              </span>
-              Add credit limit
-            </button>
-          </div>
-          <p className="mt-2 px-1 text-[10px] leading-5 text-neutral-400">No card details are collected or stored by this Settings screen. The limit remains unchanged until a verified payment webhook confirms settlement.</p>
+          )}
         </GeneralSection>
       </div>
     );
@@ -2149,7 +2645,7 @@ export default function SettingsSheet({
                 <h3 id="age-dialog-title" className="text-[16px] font-semibold">Age verification</h3>
                 <button type="button" aria-label="Close" onClick={() => setAgeOpen(false)} className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-neutral-100"><Icon name="close" size={16} /></button>
               </div>
-              <p className="mt-3 text-[13px] leading-6 text-neutral-500">Continue to the approved verification service. ThinkClerk must receive a confirmed result before the status changes.</p>
+              <p className="mt-3 text-[13px] leading-6 text-neutral-500">Continue to the approved verification service. ScessaAI must receive a confirmed result before the status changes.</p>
               <button type="button" disabled={ageVerified} onClick={startVerification} className="mt-4 w-full rounded-full py-3 text-[13px] font-semibold text-white disabled:opacity-60" style={{ backgroundColor: accent }}>
                 Continue verification
               </button>
@@ -2231,7 +2727,7 @@ export default function SettingsSheet({
 
     return (
       <>
-        <GeneralSection title="Content preferences" description="Choose how ThinkClerk handles potentially sensitive content.">
+        <GeneralSection title="Content preferences" description="Choose how ScessaAI handles potentially sensitive content.">
           <SettingRow
             label="Reduce sensitive content"
             description="Reduce potentially sensitive material in responses and content suggestions. This preference is saved with your settings."
@@ -2310,7 +2806,9 @@ export default function SettingsSheet({
             ) : null}
           </div>
           <div
-            className="relative h-[9px] w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800"
+            className={`relative h-[10px] w-full overflow-hidden rounded-full transition-colors duration-200 ${
+              theme === "Dark" ? "bg-neutral-700" : "bg-neutral-200"
+            }`}
             role="progressbar"
             aria-label="Browser storage used"
             aria-valuemin={0}
@@ -2319,7 +2817,9 @@ export default function SettingsSheet({
             aria-valuetext={isReady ? `${Math.round(usagePercent)}% of available browser storage used` : storageSummary}
           >
             <div
-              className="absolute inset-y-0 left-0 rounded-full bg-neutral-900 transition-[width] duration-500 ease-out dark:bg-neutral-100"
+              className={`absolute inset-y-0 left-0 rounded-full transition-[width,background-color] duration-500 ease-out ${
+                theme === "Dark" ? "bg-neutral-100" : "bg-neutral-900"
+              }`}
               style={{ width: isReady ? `${usagePercent}%` : "0%" }}
             />
           </div>
@@ -2330,11 +2830,11 @@ export default function SettingsSheet({
             <h3 className="text-[15px] font-semibold">Manage storage</h3>
             <p className="mt-1 text-[12px] leading-5 text-neutral-500">Manage your storage to free up space</p>
           </div>
-          <div className="overflow-hidden rounded-[18px] border border-neutral-200 dark:border-neutral-800">
+          <div className="space-y-2">
             <button
               type="button"
-              onClick={() => showUnavailable("File storage details will be available when ThinkClerk's upload storage is connected.")}
-              className="flex min-h-[62px] w-full items-center justify-between gap-4 border-b border-neutral-200 px-4 py-3 text-left transition-colors hover:bg-neutral-500/5 dark:border-neutral-800"
+              onClick={() => showUnavailable("File storage details will be available when ScessaAI's upload storage is connected.")}
+              className="tc-setting-row settings-option-bubble flex min-h-[62px] w-full items-center justify-between gap-4 rounded-[17px] px-4 py-3 text-left transition-colors"
             >
               <span className="min-w-0">
                 <span className="block text-[13px] font-semibold">Files</span>
@@ -2344,8 +2844,8 @@ export default function SettingsSheet({
             </button>
             <button
               type="button"
-              onClick={() => showUnavailable("Image storage details will be available when ThinkClerk's upload storage is connected.")}
-              className="flex min-h-[62px] w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-neutral-500/5"
+              onClick={() => showUnavailable("Image storage details will be available when ScessaAI's upload storage is connected.")}
+              className="tc-setting-row settings-option-bubble flex min-h-[62px] w-full items-center justify-between gap-4 rounded-[17px] px-4 py-3 text-left transition-colors"
             >
               <span className="min-w-0">
                 <span className="block text-[13px] font-semibold">Images</span>
@@ -2365,86 +2865,85 @@ export default function SettingsSheet({
   }
 
   function renderSecurity() {
-    const securityRow = (
-      label: string,
-      description: string,
-      action?: string,
-      onClick?: () => void,
-      recommended = false,
-    ) => (
-      <SettingRow key={label} label={label} description={description}>
-        <button
-          type="button"
-          onClick={onClick ?? (() => showUnavailable(`${label} requires a connected authentication service.`))}
-          className="flex min-h-[40px] items-center justify-end gap-2 rounded-full px-3 py-2 text-[12px] font-medium text-neutral-600 transition hover:bg-neutral-500/10"
-        >
-          {recommended ? <span className="h-2 w-2 rounded-full bg-amber-400" aria-label="Recommended" /> : null}
-          {action ?? "Manage"}
-          <Icon name="chevron" size={15} />
-        </button>
-      </SettingRow>
-    );
-
-    const toggleRow = (label: string, description: string, id: string) => (
-      <SettingRow key={id} label={label} description={description}>
-        <Toggle label={label} checked={Boolean(values[id])} onChange={(next) => setValue(id, next)} accent={accent} />
-      </SettingRow>
-    );
+    const securityOptions = [
+      {
+        label: "Password",
+        description: "Change or update the password used to sign in to your ScessaAI account.",
+        action: "Change",
+        notice: "Password changes will be available when the secure Firebase password-update flow is connected.",
+      },
+      {
+        label: "Locked Chats",
+        description: "Manage the additional lock used to protect selected conversations.",
+        action: "Manage",
+        notice: "Locked Chats protection will be available when its secure lock and verification flow is connected.",
+      },
+      {
+        label: "Authenticator App",
+        description: "Use time-based verification codes from an authenticator app when signing in.",
+        action: "Set up",
+        notice: "Authenticator App setup requires a server-verified multi-factor authentication flow.",
+      },
+      {
+        label: "Text Message (SMS)",
+        description: "Use a one-time verification code sent to your verified phone number.",
+        action: "Set up",
+        notice: "SMS verification requires a verified phone number and a connected authentication provider.",
+      },
+      {
+        label: "Active Sessions",
+        description: "Review devices and browsers currently signed in to your ScessaAI account.",
+        action: "Review",
+        notice: "Active session management requires server-side session tracking and revocation.",
+      },
+      {
+        label: "Login History",
+        description: "Review recent sign-ins and security-related account activity.",
+        action: "View",
+        notice: "Login history will appear when verified authentication events are recorded by the backend.",
+      },
+      {
+        label: "Passkeys",
+        description: "Set up passkey sign-in using a supported device or security key.",
+        action: "Add",
+        notice: "Passkeys require a configured WebAuthn credential service and server-side verification.",
+      },
+      {
+        label: "Recovery Codes",
+        description: "Generate backup codes for account recovery when another sign-in method is unavailable.",
+        action: "Generate",
+        notice: "Recovery codes can only be generated securely by the account authentication service.",
+      },
+    ];
 
     return (
       <div className="space-y-5 px-3 pb-5">
-        <GeneralSection title="Security recommendations">
-          <div className="space-y-1">
-            {securityRow("Add a passkey", "Log in faster and more securely.", "Recommended", undefined, true)}
-            {securityRow("Review where you’re logged in", "Log out of any devices you don’t recognize.", "Review", undefined, true)}
+        <GeneralSection
+          title="Account security"
+          description="Manage the sign-in and account-protection methods available for your ScessaAI account."
+        >
+          <div className="space-y-0">
+            {securityOptions.map((item) => (
+              <SettingRow key={item.label} label={item.label} description={item.description}>
+                <button
+                  type="button"
+                  onClick={() => showUnavailable(item.notice)}
+                  className="flex min-h-[38px] items-center justify-end gap-1.5 rounded-full px-3 py-2 text-[12px] font-medium text-neutral-600 transition hover:bg-neutral-500/10 dark:text-neutral-300"
+                >
+                  {item.action}
+                  <Icon name="chevron" size={15} />
+                </button>
+              </SettingRow>
+            ))}
           </div>
         </GeneralSection>
-
-        <GeneralSection title="How you log in">
-          <div className="space-y-1">
-            {securityRow("Passkeys and security keys", "Use a phishing-resistant alternative to passwords", "Add")}
-            {securityRow("Password", "Manage the password you use to log in", "Change")}
-            {securityRow("Account PIN", "Control how you access your locked chats.", "Manage")}
-          </div>
-        </GeneralSection>
-
-        <GeneralSection title="Multi-factor authentication (MFA)">
-          <div className="space-y-1">
-            {toggleRow("Authenticator app", "Use one-time codes from an authenticator app", "securityAuthenticatorApp")}
-            {toggleRow("Text message", "Get 6-digit verification codes by SMS or WhatsApp based on your country code", "securityTextMessage")}
-          </div>
-        </GeneralSection>
-
-        <GeneralSection title="Sessions">
-          <div className="space-y-1">
-            {securityRow("Active sessions", "View all devices that have accessed your account. You can review active sessions, remove trusted devices, or use Log out all to end all sessions.", "5")}
-            {securityRow("Security history", "Review login activity and changes to your security settings.", "Review")}
-          </div>
-        </GeneralSection>
-
-        <GeneralSection title="Login connections">
-          <div className="space-y-1">
-            {securityRow("Sign in with ThinkClerk", "Review other apps and sites you’ve signed in to with ThinkClerk, and manage what they can access", "1")}
-          </div>
-        </GeneralSection>
-
-        <GeneralSection title="Advanced security">
-          <div className="space-y-1">
-            {securityRow("Advanced account security", "Use stronger sign-in protections and additional safeguards to help prevent unauthorized access to your account", "Enroll")}
-            {toggleRow("Lockdown mode", "Helps protect sensitive data from prompt-injection attacks by limiting features that can connect to the web or external services.", "securityLockdownMode")}
-          </div>
-        </GeneralSection>
-
-        <GeneralSection title="App security">
-          <div className="space-y-1">
-            {toggleRow("Enforce CSP for custom apps", "When enabled, custom apps without a declared CSP get the same restricted default CSP they would in production instead of unrestricted network access.", "securityEnforceCsp")}
-            {toggleRow("Enable device code sign-in for Codex, Excel, PowerPoint, and Word", "Use device codes to sign in to Codex in remote or headless environments, or to ChatGPT in Excel, PowerPoint, and Word through your browser. Exercise caution, as device codes can be phished. Never share a device code.", "securityDeviceCodeSignIn")}
-          </div>
-        </GeneralSection>
-        <p className="px-3 text-[11px] leading-5 text-neutral-400">Security controls that require an identity provider or connected service are shown as interface previews until those integrations are available.</p>
+        <p className="px-3 text-[11px] leading-5 text-neutral-400">
+          These controls are currently interface previews. Password changes, multi-factor authentication, passkeys, session revocation, and recovery codes must be connected to verified authentication services before they can change account security.
+        </p>
       </div>
     );
   }
+
   function renderDataControls() {
     const actionRows = [
       { label: "Information shared with apps", id: "sharedApps", kind: "chevron" },
@@ -2463,7 +2962,7 @@ export default function SettingsSheet({
 
     return (
       <div className="space-y-1 px-3 pb-5">
-        <SettingRow label="Shared links" description="Manage links you have shared from ThinkClerk.">
+        <SettingRow label="Shared links" description="Manage links you have shared from ScessaAI.">
           <button type="button" onClick={(event) => openDataItem("sharedLinks", event)} className="rounded-full px-4 py-2.5 text-[12px] font-medium transition hover:bg-neutral-500/10">Manage</button>
         </SettingRow>
         <SettingRow label="Improve the model for everyone" description="Control whether your chats are used for model training.">
@@ -2477,8 +2976,7 @@ export default function SettingsSheet({
               onClick={(event) => {
                 if (item.id === "adsControls") {
                   setDataDialog(null);
-                  setSelectedItem("Ads controls");
-                  setNotice("");
+                  navigateToSetting("Ads controls", "main");
                   return;
                 }
                 openDataItem(item.id, event);
@@ -2505,7 +3003,7 @@ export default function SettingsSheet({
       <div className="space-y-1 px-3 pb-5">
         <div className="mb-3 px-3">
           <h3 className="text-[15px] font-semibold">Advertising preferences</h3>
-          <p className="mt-1 text-[12px] leading-5 text-neutral-500">Manage optional advertising preferences for your ThinkClerk account.</p>
+          <p className="mt-1 text-[12px] leading-5 text-neutral-500">Manage optional advertising preferences for your ScessaAI account.</p>
         </div>
         <SettingRow label="Personalised ads" description="Choose whether advertising may be personalised when an advertising service is connected.">
           <Toggle label="Personalised ads" checked={Boolean(values.personalisedAds)} onChange={(next) => setValue("personalisedAds", next)} accent={accent} />
@@ -2522,29 +3020,28 @@ export default function SettingsSheet({
 
   const openCommunityPage = (section: CommunityPageSection) => {
     if (!onOpenCommunityPage) {
-      showUnavailable("Community page navigation is not connected yet. Pass the onOpenCommunityPage handler to SettingsSheet.");
+      showUnavailable("Community page navigation is not connected yet.");
       return;
     }
-    onClose();
     onOpenCommunityPage(section);
   };
 
   function renderAbout() {
-    const aboutActionClass = "tc-setting-row flex min-h-[58px] w-full items-center justify-between gap-4 rounded-[18px] px-3 py-3 text-left transition-colors hover:bg-neutral-500/5";
+    const aboutActionClass = "tc-setting-row settings-option-bubble flex min-h-[58px] w-full items-center justify-between gap-4 rounded-[17px] px-3 py-3 text-left transition-colors";
 
     const communityLinks: Array<{
       section: CommunityPageSection;
       title: string;
       description: string;
     }> = [
-      { section: "about", title: "About ThinkClerk", description: "Learn about ThinkClerk and Trigonometry AI." },
-      { section: "terms", title: "Terms & Conditions", description: "Read the terms for using ThinkClerk." },
-      { section: "privacy", title: "Privacy Policy", description: "Understand how ThinkClerk handles information." },
-      { section: "help", title: "Help", description: "Find answers and get help with ThinkClerk." },
+      { section: "about", title: "About ScessaAI", description: "Learn about ScessaAI and Apostreophe." },
+      { section: "terms", title: "Terms & Conditions", description: "Read the terms for using ScessaAI." },
+      { section: "privacy", title: "Privacy Policy", description: "Understand how ScessaAI handles information." },
+      { section: "help", title: "Help", description: "Find answers and get help with ScessaAI." },
     ];
 
     return (
-      <GeneralSection title="About" description="Information, policies, and support for ThinkClerk.">
+      <GeneralSection title="About" description="Information, policies, and support for ScessaAI.">
         {communityLinks.map((item) => (
           <button
             key={item.section}
@@ -2709,7 +3206,7 @@ export default function SettingsSheet({
               aria-label="Edit profile icon"
               title="Edit profile icon"
               onClick={() => { closeFloatingSheets(); setProfileEditorOpen(true); }}
-              className={`absolute bottom-0 right-0 z-10 flex h-9 w-9 items-center justify-center rounded-full border shadow-sm opacity-100 transition hover:scale-105 ${theme === "Dark" ? "border-neutral-600 bg-neutral-800 text-neutral-100 hover:bg-neutral-700" : "border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50"}`}
+              className={`absolute bottom-0 right-0 z-10 flex h-9 w-9 items-center justify-center rounded-full border shadow-sm opacity-100 transition ${theme === "Dark" ? "border-neutral-600 bg-neutral-800 text-neutral-100 hover:bg-neutral-700" : "border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50"}`}
               style={{ opacity: 1 }}
             >
               <Icon name="pencil" size={16} />
@@ -2725,13 +3222,13 @@ export default function SettingsSheet({
           <h3 className="mt-3 max-w-full break-words text-[17px] font-semibold tracking-tight">{displayName}</h3>
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-2">
           {accountRows.map((row) => {
             const isPlaceholder = row.value.startsWith("Add ") || row.value === "Not set";
             return (
               <div
                 key={row.key}
-                className="tc-setting-row flex min-h-[66px] items-center justify-between gap-5 rounded-[20px] px-4 py-3 transition-colors hover:bg-neutral-500/5"
+                className="tc-setting-row settings-option-bubble flex min-h-[66px] items-center justify-between gap-5 rounded-[17px] px-4 py-3 transition-colors"
               >
                 <span className="min-w-0 flex-1 text-[14px] font-medium leading-5">{row.label}</span>
                 <div className="flex w-[min(48%,250px)] shrink-0 items-center justify-end gap-2">
@@ -2753,7 +3250,7 @@ export default function SettingsSheet({
             );
           })}
 
-          <div className="tc-setting-row flex min-h-[66px] items-center justify-between gap-5 rounded-[20px] px-4 py-3 transition-colors hover:bg-neutral-500/5">
+          <div className="tc-setting-row settings-option-bubble flex min-h-[66px] items-center justify-between gap-5 rounded-[17px] px-4 py-3 transition-colors">
             <span className="min-w-0 flex-1 text-[14px] font-medium leading-5 text-red-500">Delete your account</span>
             <div className="flex w-[min(48%,250px)] shrink-0 items-center justify-end">
               <button
@@ -2773,11 +3270,11 @@ export default function SettingsSheet({
   function renderSelectedContent() {
     if (selectedItem === "Personalisation") return activeSubPage === "advanced" ? renderAdvanced() : renderPersonalisation();
     if (selectedItem === "Memory") return renderMemory();
-    if (selectedItem === "Voice") return renderVoice();
+    if (selectedItem === "Agent") return renderVoice();
     if (selectedItem === "Appearance") return renderAppearance();
     if (selectedItem === "Accent color") return renderAccent();
     if (selectedItem === "Fonts") return renderFonts();
-    if (selectedItem === "Usage and analytics") return renderUsage();
+    if (selectedItem === "Usage & Limits") return renderUsage();
     if (selectedItem === "Parental controls") return renderParental();
     if (selectedItem === "Account") return renderAccount();
     if (selectedItem === "Age verification") return renderAgeVerification();
@@ -2790,7 +3287,7 @@ export default function SettingsSheet({
     if (selectedItem === "Ads controls") return renderAdsControls();
     if (selectedItem === "Report bug") return renderReport();
     if (selectedItem === "About") return renderAbout();
-    return null;
+    return renderPersonalisation();
   }
 
   async function submitReport(event: React.FormEvent<HTMLFormElement>) {
@@ -2828,7 +3325,7 @@ export default function SettingsSheet({
   const dataDialogDescription: Record<string, string> = {
     sharedLinks: "Shared-link management needs a connected shared-links API.",
     sharedApps: "Connected app permissions will appear here after the integration is available.",
-    adsControls: "Review and manage your ThinkClerk advertising preferences.",
+    adsControls: "Review and manage your ScessaAI advertising preferences.",
     archivedChats: "Archived conversations need to be loaded from the chat-history API.",
     archiveAll: "No chats will be archived until a chat-history endpoint is connected.",
     deleteAll: "No chats will be deleted from this local preview. A real delete action must use a connected backend and explicit confirmation.",
@@ -2839,12 +3336,50 @@ export default function SettingsSheet({
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center overflow-hidden bg-black/40 p-3 backdrop-blur-md sm:p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+      className="relative h-dvh min-h-dvh w-full overflow-hidden"
+      style={{
+        backgroundColor: theme === "Dark" ? "#09090b" : "#ffffff",
+        color: theme === "Dark" ? "#f4f4f5" : "#171717",
+        visibility: settingsThemeReady ? "visible" : "hidden",
       }}
     >
+
       <style>{`
+        /* Every setting option is a distinct, soft-grey rounded rectangle. */
+        .settings-content .settings-option-bubble,
+        .settings-content .tc-setting-row {
+          background-color: #f1f2f4;
+          border: 1px solid #e5e7eb !important;
+          border-radius: 17px;
+          transition: background-color 140ms ease, border-color 140ms ease;
+        }
+        .settings-content .settings-option-bubble:hover,
+        .settings-content .tc-setting-row:hover {
+          background-color: #e9ebee;
+          border-color: #d9dce1 !important;
+        }
+        [data-settings-theme="Dark"] .settings-content .settings-option-bubble,
+        [data-settings-theme="Dark"] .settings-content .tc-setting-row {
+          background-color: #27272a;
+          border: 1px solid #3f3f46 !important;
+        }
+        [data-settings-theme="Dark"] .settings-content .settings-option-bubble:hover,
+        [data-settings-theme="Dark"] .settings-content .tc-setting-row:hover {
+          background-color: #303036;
+          border-color: #52525b !important;
+        }
+        .settings-content .tc-setting-row {
+          position: relative;
+        }
+        .settings-content .tc-setting-row + .tc-setting-row {
+          margin-top: 8px;
+        }
+        .settings-content .tc-setting-row + .tc-setting-row::before {
+          display: none;
+        }
+        .settings-content .settings-option-bubble + .settings-option-bubble {
+          margin-top: 8px;
+        }
         .tc-range {
           appearance: none;
           width: 100%;
@@ -2896,28 +3431,62 @@ export default function SettingsSheet({
           background: #18181b;
           color: #f4f4f5;
         }
+        .settings-sidebar-nav::-webkit-scrollbar { width: 6px; }
+        .settings-sidebar-nav::-webkit-scrollbar-track { background: transparent; }
+        .settings-sidebar-nav::-webkit-scrollbar-thumb {
+          border-radius: 999px;
+          background: #d4d4d8;
+        }
+        [data-settings-theme="Dark"] .settings-sidebar-nav::-webkit-scrollbar-thumb {
+          background: #52525b;
+        }
       `}</style>
 
       <section
-        ref={(node) => { settingsDialogRef.current = node; }}
-        role="dialog"
-        aria-modal="true"
-        aria-label="ThinkClerk Settings"
+        ref={(node) => { settingsPageFrameRef.current = node; }}
+        aria-label="ScessaAI Settings"
         data-settings-theme={theme}
         style={customStyle}
-        className={`flex h-[min(820px,calc(100dvh-24px))] w-full max-w-[1020px] overflow-hidden rounded-[28px] border shadow-[0_36px_120px_rgba(0,0,0,0.3)] sm:h-[min(820px,calc(100dvh-32px))] ${theme === "Dark" ? "border-neutral-700 bg-neutral-900 text-neutral-100" : "border-white bg-white text-neutral-900"}`}
+        className={`flex h-dvh min-h-dvh w-full overflow-hidden ${theme === "Dark" ? "bg-neutral-900 text-neutral-100" : "bg-white text-neutral-900"}`}
       >
-        <aside className={`settings-sidebar flex w-[220px] shrink-0 flex-col overflow-hidden border-r max-sm:w-[60px] ${theme === "Dark" ? "border-neutral-700 bg-neutral-900" : "border-neutral-200 bg-[#fafafa]"}`}>
-          <div className="flex shrink-0 items-center gap-3 px-4 pb-5 pt-6 max-sm:justify-center max-sm:px-2">
-            <img src="/clerk-logo.svg" width={36} height={36} alt="ThinkClerk logo" className="h-9 w-9 shrink-0 object-contain" />
-            <div className="min-w-0 max-sm:hidden">
-              <p className="truncate text-[15px] font-semibold">ThinkClerk</p>
-              <p className="mt-0.5 text-[12px] text-neutral-500">Settings</p>
+        <aside className={`settings-sidebar flex w-[318px] shrink-0 flex-col overflow-hidden rounded-tr-[24px] rounded-br-[24px] border-r max-sm:w-[60px] ${theme === "Dark" ? "border-neutral-700 bg-neutral-900" : "border-neutral-200 bg-white"}`}>
+          <div className="shrink-0 px-5 pb-4 pt-6 max-sm:flex max-sm:justify-center max-sm:px-2">
+            <div className="flex min-w-0 items-center gap-3 max-sm:justify-center">
+              <button
+                type="button"
+                aria-label="Back to chat"
+                title="Back to chat"
+                onClick={closeSettings}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${theme === "Dark" ? "text-neutral-300 hover:bg-neutral-800" : "text-neutral-600 hover:bg-black/[0.06]"}`}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></svg>
+              </button>
+              <h2 className="text-[27px] font-semibold tracking-[-0.045em] max-sm:hidden">Settings</h2>
             </div>
+            <label className={`relative mt-4 flex h-[38px] w-full items-center gap-2 rounded-full border px-3 transition-colors focus-within:border-neutral-400 max-sm:hidden ${theme === "Dark" ? "border-neutral-700 bg-neutral-800" : "border-neutral-200 bg-white"}`}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[14px] w-[14px] shrink-0 text-neutral-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.2 4.2" /></svg>
+              <input
+                type="search"
+                value={settingsSearch}
+                onChange={(event) => setSettingsSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setSettingsSearch("");
+                }}
+                placeholder="Search settings"
+                aria-label="Search settings"
+                className="min-w-0 w-full bg-transparent text-[12px] outline-none placeholder:text-neutral-400"
+              />
+            </label>
           </div>
 
-          <nav aria-label="Settings navigation" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-3">
-            {GROUPS.map((group) => (
+          <nav
+            aria-label="Settings navigation"
+            className="settings-sidebar-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3 pr-1 sm:px-3"
+            style={{ scrollbarWidth: "thin", scrollbarColor: theme === "Dark" ? "#52525b transparent" : "#d4d4d8 transparent" }}
+          >
+            {filteredSettingsGroups.length === 0 ? (
+              <p className="px-3 py-4 text-[12px] text-neutral-500">No matching settings found.</p>
+            ) : filteredSettingsGroups.map((group) => (
               <div key={group.title} className="mb-5">
                 <p className="mb-2 px-3 text-[10px] font-semibold tracking-[0.12em] text-neutral-400 max-sm:hidden">{group.title}</p>
                 <div className="flex flex-col gap-1">
@@ -2928,22 +3497,27 @@ export default function SettingsSheet({
                         key={label}
                         type="button"
                         title={label}
+                        data-scessaai-tooltip={label}
+                        data-scessaai-tooltip-side="right"
                         aria-current={selected ? "page" : undefined}
                         onClick={() => {
-                          setSelectedItem(label);
-                          setActiveSubPage("main");
-                          setNotice("");
+                          if (label === "Log out") {
+                            if (onLogout) void onLogout();
+                            else showUnavailable("Connect the onLogout handler to enable sign-out.");
+                            return;
+                          }
+                          navigateToSetting(label, "main");
                         }}
-                        className={`flex min-h-[40px] w-full items-center gap-3 rounded-full px-3 text-left text-[13px] transition hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 max-sm:justify-center max-sm:px-0 ${selected ? "font-semibold" : "text-neutral-500 hover:text-neutral-900"}`}
+                        className={`flex min-h-[40px] w-full items-center gap-3 rounded-full px-3 text-left text-[13px] transition hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 max-sm:justify-center max-sm:px-0 ${label === "Log out" ? (theme === "Dark" ? "text-red-400 hover:bg-red-950/30" : "text-red-600 hover:bg-red-50") : selected ? "font-semibold" : "text-neutral-500 hover:text-neutral-900"}`}
                         style={{
                           backgroundColor: selected ? (theme === "Dark" ? "#303036" : "#ffffff") : "transparent",
-                          color: selected ? accent : undefined,
+                          color: selected ? (theme === "Dark" ? "#d4d4d8" : accent) : undefined,
                           ["--tw-ring-color" as string]: accent,
                         }}
                       >
                         <Icon name={label} size={18} />
                         <span className="truncate max-sm:hidden">{label}</span>
-                        {selected && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full max-sm:hidden" style={{ backgroundColor: accent }} />}
+                        {selected && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full max-sm:hidden" style={{ backgroundColor: theme === "Dark" ? "#a1a1aa" : accent }} />}
                       </button>
                     );
                   })}
@@ -2952,75 +3526,27 @@ export default function SettingsSheet({
             ))}
           </nav>
 
-          <div className={`shrink-0 border-t p-3 ${theme === "Dark" ? "border-neutral-700" : "border-neutral-200"}`}>
-            <button
-              type="button"
-              title="Log out"
-              onClick={() => {
-                if (onLogout) onLogout();
-                else showUnavailable("Connect the onLogout handler to enable sign-out.");
-              }}
-              className="flex min-h-[40px] w-full items-center gap-3 rounded-full px-3 text-left text-[13px] text-red-600 transition hover:bg-red-50 max-sm:justify-center max-sm:px-0"
-            >
-              <Icon name="Log out" size={17} />
-              <span className="max-sm:hidden">Log out</span>
-            </button>
-          </div>
         </aside>
 
         <div className={`settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${theme === "Dark" ? "bg-neutral-900" : "bg-white"}`}>
-          <header className="flex min-h-[76px] shrink-0 items-center justify-between gap-3 border-b border-neutral-200/70 px-4 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
-              {activeSubPage === "advanced" && (
-                <button type="button" aria-label="Back to personalisation" onClick={() => setActiveSubPage("main")} className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-neutral-100">
-                  <Icon name="back" size={18} />
-                </button>
-              )}
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style={{ color: accent, backgroundColor: `${accent}15` }}>
-                <Icon name={selectedItem} size={18} />
-              </div>
-              <div className="min-w-0">
-                <h2 className="truncate text-[16px] font-semibold tracking-tight">{activeSubPage === "advanced" ? "Advanced" : selectedPage}</h2>
-                {activeSubPage === "advanced" ? (
-                  <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-neutral-500">Advanced response and discovery preferences.</p>
-                ) : pageDescription[selectedPage] ? (
-                  <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-neutral-500">{pageDescription[selectedPage]}</p>
-                ) : null}
-              </div>
+          <header className="flex min-h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-6">
+            <div className="flex min-w-0 items-center">
+              <h2 className="truncate text-[27px] font-semibold tracking-[-0.045em]">{selectedItem}</h2>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={saveSettings}
-                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-[13px] font-semibold text-white transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-                style={{ backgroundColor: accent }}
-              >
-                <Icon name="check" size={15} />
-                Save
-              </button>
-              <button type="button" aria-label="Close settings" onClick={onClose} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-500 transition hover:bg-neutral-100">
-                <Icon name="close" size={18} />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={closeSettings}
+              aria-label="Close Settings"
+              title="Close"
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${theme === "Dark" ? "border-[#3f3f46] bg-[#18181b] text-neutral-300 hover:bg-[#303036]" : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"}`}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m7 7 10 10M17 7 7 17" /></svg>
+            </button>
           </header>
 
           <main className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
-            <div
-              className={
-                selectedItem === "Fonts" || selectedItem === "Usage and analytics"
-                  ? "h-full border-0 bg-transparent p-0"
-                  : `rounded-[24px] border p-3 sm:p-4 ${
-                      theme === "Dark"
-                        ? "border-neutral-700 bg-neutral-900/60"
-                        : "border-neutral-200 bg-white"
-                    }`
-              }
-            >
-              {settingsLoading ? (
-                <SettingsContentSkeleton theme={theme} />
-              ) : (
-                renderSelectedContent()
-              )}
+            <div className="w-full border-0 bg-transparent p-0">
+              {renderSelectedContent() ?? renderPersonalisation()}
             </div>
           </main>
         </div>
@@ -3293,7 +3819,7 @@ export default function SettingsSheet({
           <section
             role="dialog"
             aria-modal="true"
-            aria-labelledby="thinkclerk-memory-title"
+            aria-labelledby="ScessaAI-memory-title"
             data-settings-theme={theme}
             className={`flex aspect-square w-[min(620px,calc(100vw-32px),calc(100dvh-32px))] max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-[28px] border shadow-[0_24px_80px_rgba(0,0,0,0.24)] ${theme === "Dark" ? "border-neutral-700 bg-neutral-900 text-neutral-100" : "border-neutral-200 bg-white text-neutral-900"}`}
             onMouseDown={(event) => event.stopPropagation()}
@@ -3304,9 +3830,9 @@ export default function SettingsSheet({
                   <Icon name="memory" size={15} />
                   Personal memory
                 </div>
-                <h3 id="thinkclerk-memory-title" className="text-[19px] font-semibold tracking-[-0.02em]">Memory summary</h3>
+                <h3 id="ScessaAI-memory-title" className="text-[19px] font-semibold tracking-[-0.02em]">Memory summary</h3>
                 <p className="mt-1 text-[12px] leading-5 text-neutral-500">
-                  Saved memories for {user?.displayName || user?.email || "your ThinkClerk account"}.
+                  Saved memories for {user?.displayName || user?.email || "your ScessaAI account"}.
                 </p>
               </div>
               <button
@@ -3325,7 +3851,7 @@ export default function SettingsSheet({
                 <div className="min-w-0">
                   <p className="text-[13px] font-semibold">Memory</p>
                   <p className="mt-1 text-[11px] leading-4 text-neutral-500">
-                    {values.memoryEnabled ? "ThinkClerk can use saved memories to personalise responses." : "Memory is currently turned off."}
+                    {values.memoryEnabled ? "ScessaAI can use saved memories to personalise responses." : "Memory is currently turned off."}
                   </p>
                 </div>
                 <span className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium ${values.memoryEnabled ? "bg-emerald-50 text-emerald-700" : "bg-neutral-200 text-neutral-600"}`}>
@@ -3334,36 +3860,26 @@ export default function SettingsSheet({
               </div>
 
               {memoryLoading ? (
-                <div role="status" aria-live="polite" className="space-y-4 py-5">
-                  <div className="flex items-center gap-3 text-[13px] font-medium text-neutral-500">
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-300 border-t-neutral-800" />
-                    Loading your memory summary…
-                  </div>
-                  <div className="space-y-3" aria-hidden="true">
-                    <div className="h-3 w-4/5 animate-pulse rounded-full bg-neutral-200/80" />
-                    <div className="h-3 w-full animate-pulse rounded-full bg-neutral-200/80" />
-                    <div className="h-3 w-11/12 animate-pulse rounded-full bg-neutral-200/80" />
-                    <div className="h-3 w-3/5 animate-pulse rounded-full bg-neutral-200/80" />
-                    <div className="mt-6 h-20 animate-pulse rounded-[16px] bg-neutral-100" />
-                  </div>
+                <div className="flex min-h-[180px] w-full items-center justify-center">
+                  <ScessaLogoLoader theme={theme} label="Loading your memory summary" size={56} />
                 </div>
               ) : (
                 <>
                   <div className="mb-3 flex items-center justify-between gap-3">
-                    <label htmlFor="thinkclerk-memory-summary" className="text-[13px] font-semibold">What ThinkClerk remembers</label>
+                    <label htmlFor="ScessaAI-memory-summary" className="text-[13px] font-semibold">What ScessaAI remembers</label>
                     <span className="text-[11px] text-neutral-400">Private to this account</span>
                   </div>
                   <textarea
-                    id="thinkclerk-memory-summary"
+                    id="ScessaAI-memory-summary"
                     value={memoryDraft}
                     onChange={(event) => setMemoryDraft(event.target.value)}
                     rows={9}
-                    placeholder="No saved memories yet. Add details you want ThinkClerk to remember for future conversations."
+                    placeholder="No saved memories yet. Add details you want ScessaAI to remember for future conversations."
                     className="tc-control min-h-[190px] w-full resize-y rounded-[18px] border border-neutral-200 px-4 py-3.5 text-[13px] leading-6 outline-none focus:ring-2"
                     style={{ ["--tw-ring-color" as string]: accent }}
                   />
                   <p className="mt-2 text-[11px] leading-5 text-neutral-400">
-                    This summary is loaded from the signed-in account's ThinkClerk settings and can be edited here.
+                    This summary is loaded from the signed-in account's ScessaAI settings and can be edited here.
                   </p>
                 </>
               )}
@@ -3468,7 +3984,7 @@ export default function SettingsSheet({
               <h3 id="instructions-title" className="text-[16px] font-semibold">Custom instructions</h3>
               <button type="button" aria-label="Close instructions" onClick={() => setInstructionsOpen(false)} className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-neutral-100"><Icon name="close" size={16} /></button>
             </div>
-            <textarea value={instructionDraft} onChange={(event) => setInstructionDraft(event.target.value)} rows={6} placeholder="Describe how you prefer ThinkClerk to respond…" className="tc-control mt-4 w-full resize-y rounded-[18px] border border-neutral-200 px-4 py-3 text-[13px] leading-5 outline-none focus:ring-2" style={{ ["--tw-ring-color" as string]: accent }} />
+            <textarea value={instructionDraft} onChange={(event) => setInstructionDraft(event.target.value)} rows={6} placeholder="Describe how you prefer ScessaAI to respond…" className="tc-control mt-4 w-full resize-y rounded-[18px] border border-neutral-200 px-4 py-3 text-[13px] leading-5 outline-none focus:ring-2" style={{ ["--tw-ring-color" as string]: accent }} />
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" onClick={() => setInstructionsOpen(false)} className="rounded-full px-4 py-2.5 text-[13px] text-neutral-500 hover:bg-neutral-100">Cancel</button>
               <button type="button" onClick={() => { setValue("customInstructions", instructionDraft); setInstructionsOpen(false); }} className="rounded-full px-5 py-2.5 text-[13px] font-semibold text-white" style={{ backgroundColor: accent }}>Save</button>
