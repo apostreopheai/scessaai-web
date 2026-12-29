@@ -356,16 +356,59 @@ const sidebarNavigationItems = [
 
 type PowerLevel = 0 | 1 | 2 | 3;
 
+interface WebSource {
+  url: string;
+  title: string;
+  domain: string;
+}
+
 interface ChatMessage {
   id: number;
   role: "user" | "assistant";
   text: string;
+  sources?: WebSource[];
+  isStreaming?: boolean;
 }
 
 interface RecentChat {
   id: number;
   title: string;
   group: "Today" | "Yesterday" | "Older";
+  messages?: ChatMessage[];
+  pinned?: boolean;
+  isLocked?: boolean;
+  lockSalt?: string;
+  lockHash?: string;
+  projectName?: string;
+}
+
+type SidebarChatIconName = "pin" | "rename" | "share" | "link" | "lock" | "project" | "delete";
+
+function SidebarChatIcon({ name, className = "h-4 w-4" }: { name: SidebarChatIconName; className?: string }) {
+  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  const paths: Record<SidebarChatIconName, ReactNode> = {
+    pin: <><path {...common} d="M16 3 8 11"/><path {...common} d="m7 8 9 9"/><path {...common} d="m5 10 9-9 5 5-9 9"/><path {...common} d="m3 21 7-7"/></>,
+    rename: <><path {...common} d="M12 20h9"/><path {...common} d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></>,
+    share: <><circle {...common} cx="18" cy="5" r="2.5"/><circle {...common} cx="6" cy="12" r="2.5"/><circle {...common} cx="18" cy="19" r="2.5"/><path {...common} d="m8.3 10.8 7.4-4.5M8.3 13.2l7.4 4.5"/></>,
+    link: <><path {...common} d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path {...common} d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></>,
+    lock: <><rect {...common} x="4" y="10" width="16" height="11" rx="2"/><path {...common} d="M8 10V7a4 4 0 1 1 8 0v3"/><path {...common} d="M12 14v3"/></>,
+    project: <><path {...common} d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/><path {...common} d="M3 10h18"/></>,
+    delete: <><path {...common} d="M4 7h16"/><path {...common} d="M10 11v6M14 11v6"/><path {...common} d="m6 7 1 13h10l1-13M9 7V4h6v3"/></>,
+  };
+  return <svg viewBox="0 0 24 24" aria-hidden="true" className={className} {...common}>{paths[name]}</svg>;
+}
+
+function createChatLockSalt(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function hashChatLockPassphrase(passphrase: string, saltHex: string): Promise<string> {
+  const salt = new Uint8Array(saltHex.match(/.{1,2}/g)?.map((part) => Number.parseInt(part, 16)) ?? []);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 150000, hash: "SHA-256" }, key, 256);
+  return Array.from(new Uint8Array(bits), (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
 interface StoredAccount {
@@ -393,6 +436,35 @@ interface ModelOption {
   type: "mode" | "model";
   mode?: string;
 }
+
+const SCESSAAI_BADGE_RING_PATH = "M1051.1 803.3 L1067.9 795.3 L1083.9 785.7 L1098.8 774.6 L1112.6 762.1 L1125.0 748.3 L1136.1 733.3 L1145.7 717.4 L1153.6 700.5 L1159.9 683.0 L1164.4 665.0 L1167.1 646.6 L1168.0 628.0 L1167.1 609.4 L1164.4 591.0 L1159.9 573.0 L1153.6 555.5 L1145.7 538.6 L1136.1 522.7 L1125.0 507.7 L1112.6 493.9 L1098.8 481.4 L1083.9 470.3 L1067.9 460.7 L1051.1 452.7 L1051.1 452.7 L1057.4 435.2 L1061.9 417.2 L1064.6 398.7 L1065.4 380.2 L1064.5 361.6 L1061.8 343.2 L1057.2 325.2 L1050.9 307.6 L1043.0 290.8 L1033.4 274.9 L1022.3 259.9 L1009.8 246.2 L996.1 233.7 L981.1 222.6 L965.2 213.0 L948.4 205.1 L930.8 198.8 L912.8 194.2 L894.4 191.5 L875.8 190.6 L857.3 191.4 L838.8 194.1 L820.8 198.6 L803.3 204.9 L803.3 204.9 L795.3 188.1 L785.7 172.1 L774.6 157.2 L762.1 143.4 L748.3 131.0 L733.3 119.9 L717.4 110.3 L700.5 102.4 L683.0 96.1 L665.0 91.6 L646.6 88.9 L628.0 88.0 L609.4 88.9 L591.0 91.6 L573.0 96.1 L555.5 102.4 L538.6 110.3 L522.7 119.9 L507.7 131.0 L493.9 143.4 L481.4 157.2 L470.3 172.1 L460.7 188.1 L452.7 204.9 L452.7 204.9 L435.2 198.6 L417.2 194.1 L398.7 191.4 L380.2 190.6 L361.6 191.5 L343.2 194.2 L325.2 198.8 L307.6 205.1 L290.8 213.0 L274.9 222.6 L259.9 233.7 L246.2 246.2 L233.7 259.9 L222.6 274.9 L213.0 290.8 L205.1 307.6 L198.8 325.2 L194.2 343.2 L191.5 361.6 L190.6 380.2 L191.4 398.7 L194.1 417.2 L198.6 435.2 L204.9 452.7 L204.9 452.7 L188.1 460.7 L172.1 470.3 L157.2 481.4 L143.4 493.9 L131.0 507.7 L119.9 522.7 L110.3 538.6 L102.4 555.5 L96.1 573.0 L91.6 591.0 L88.9 609.4 L88.0 628.0 L88.9 646.6 L91.6 665.0 L96.1 683.0 L102.4 700.5 L110.3 717.4 L119.9 733.3 L131.0 748.3 L143.4 762.1 L157.2 774.6 L172.1 785.7 L188.1 795.3 L204.9 803.3 L204.9 803.3 L198.6 820.8 L194.1 838.8 L191.4 857.3 L190.6 875.8 L191.5 894.4 L194.2 912.8 L198.8 930.8 L205.1 948.4 L213.0 965.2 L222.6 981.1 L233.7 996.1 L246.2 1009.8 L259.9 1022.3 L274.9 1033.4 L290.8 1043.0 L307.6 1050.9 L325.2 1057.2 L343.2 1061.8 L361.6 1064.5 L380.2 1065.4 L398.7 1064.6 L417.2 1061.9 L435.2 1057.4 L452.7 1051.1 L452.7 1051.1 L460.7 1067.9 L470.3 1083.9 L481.4 1098.8 L493.9 1112.6 L507.7 1125.0 L522.7 1136.1 L538.6 1145.7 L555.5 1153.6 L573.0 1159.9 L591.0 1164.4 L609.4 1167.1 L628.0 1168.0 L646.6 1167.1 L665.0 1164.4 L683.0 1159.9 L700.5 1153.6 L717.4 1145.7 L733.3 1136.1 L748.3 1125.0 L762.1 1112.6 L774.6 1098.8 L785.7 1083.9 L795.3 1067.9 L803.3 1051.1 L803.3 1051.1 L820.8 1057.4 L838.8 1061.9 L857.3 1064.6 L875.8 1065.4 L894.4 1064.5 L912.8 1061.8 L930.8 1057.2 L948.4 1050.9 L965.2 1043.0 L981.1 1033.4 L996.1 1022.3 L1009.8 1009.8 L1022.3 996.1 L1033.4 981.1 L1043.0 965.2 L1050.9 948.4 L1057.2 930.8 L1061.8 912.8 L1064.5 894.4 L1065.4 875.8 L1064.6 857.3 L1061.9 838.8 L1057.4 820.8 L1051.1 803.3 Z";
+const SCESSAAI_POINTER_PATH = "M398 378 L912 565 L730 618 Q675 638 645 690 L560 870 Z";
+
+const GENERATION_STATUS_PHRASES: Record<
+  "thinking" | "searching" | "generating",
+  string[]
+> = {
+  thinking: [
+    "Thinking through your question",
+    "Understanding what you need",
+    "Planning the clearest explanation",
+    "Checking the relevant context",
+  ],
+  searching: [
+    "Searching the web",
+    "Reviewing useful sources",
+    "Comparing information",
+    "Checking source details",
+    "Putting the findings together",
+  ],
+  generating: [
+    "Writing a response",
+    "Organizing the explanation",
+    "Checking the important details",
+    "Preparing examples",
+    "Polishing the answer",
+  ],
+};
 
 const productModes: ModelOption[] = [
   {
@@ -797,24 +869,24 @@ function MermaidDiagram({ code, appearance }: { code: string; appearance: "light
 
 function AnswerMarkdown({ text, accentColor, appearance }: { text: string; accentColor: string; appearance: "light" | "dark" }) {
   const components: Components = {
-    h1: ({ children }) => <h2 className="mb-3 mt-6 text-[23px] font-semibold leading-[1.25] tracking-[-0.025em] first:mt-0">{children}</h2>,
-    h2: ({ children }) => <h3 className="mb-2.5 mt-5 text-[20px] font-semibold leading-[1.3] tracking-[-0.02em] first:mt-0">{children}</h3>,
-    h3: ({ children }) => <h4 className="mb-2 mt-4 text-[17px] font-semibold leading-[1.35] first:mt-0">{children}</h4>,
-    h4: ({ children }) => <h5 className="mb-1.5 mt-3 text-[15px] font-semibold leading-6 first:mt-0">{children}</h5>,
-    p: ({ children }) => <p className="my-2.5 whitespace-normal text-[15px] font-normal leading-[1.72] last:mb-0">{children}</p>,
-    strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+    h1: ({ children }) => <h2 className={`mb-3 mt-6 text-[23px] font-semibold leading-[1.25] tracking-[-0.025em] first:mt-0 ${appearance === "dark" ? "text-white" : "text-neutral-950"}`}>{children}</h2>,
+    h2: ({ children }) => <h3 className={`mb-2.5 mt-5 text-[20px] font-semibold leading-[1.3] tracking-[-0.02em] first:mt-0 ${appearance === "dark" ? "text-white" : "text-neutral-950"}`}>{children}</h3>,
+    h3: ({ children }) => <h4 className={`mb-2 mt-4 text-[17px] font-semibold leading-[1.35] first:mt-0 ${appearance === "dark" ? "text-zinc-200" : "text-neutral-800"}`}>{children}</h4>,
+    h4: ({ children }) => <h5 className={`mb-1.5 mt-3 text-[15px] font-semibold leading-6 first:mt-0 ${appearance === "dark" ? "text-zinc-300" : "text-neutral-700"}`}>{children}</h5>,
+    p: ({ children }) => <p className={`my-2.5 whitespace-normal text-[15px] font-normal leading-[1.72] last:mb-0 ${appearance === "dark" ? "text-zinc-300" : "text-neutral-700"}`}>{children}</p>,
+    strong: ({ children }) => <strong className={`font-semibold ${appearance === "dark" ? "text-zinc-100" : "text-neutral-900"}`}>{children}</strong>,
     em: ({ children }) => <em className="italic">{children}</em>,
-    ul: ({ children }) => <ul className="my-2.5 list-disc space-y-1.5 pl-6 text-[15px] font-normal leading-[1.68] marker:opacity-75">{children}</ul>,
-    ol: ({ children }) => <ol className="my-2.5 list-decimal space-y-1.5 pl-6 text-[15px] font-normal leading-[1.68] marker:font-normal marker:opacity-75">{children}</ol>,
+    ul: ({ children }) => <ul className={`my-2.5 list-disc space-y-1.5 pl-6 text-[15px] font-normal leading-[1.68] marker:opacity-75 ${appearance === "dark" ? "text-zinc-300 marker:text-zinc-500" : "text-neutral-700 marker:text-neutral-400"}`}>{children}</ul>,
+    ol: ({ children }) => <ol className={`my-2.5 list-decimal space-y-1.5 pl-6 text-[15px] font-normal leading-[1.68] marker:font-normal marker:opacity-75 ${appearance === "dark" ? "text-zinc-300 marker:text-zinc-500" : "text-neutral-700 marker:text-neutral-400"}`}>{children}</ol>,
     li: ({ children }) => <li className="pl-0.5 font-normal">{children}</li>,
     blockquote: ({ children }) => <blockquote className="my-3 border-l-[3px] pl-4 text-[14px] leading-6 opacity-85" style={{ borderColor: accentColor }}>{children}</blockquote>,
     hr: () => <hr className="my-5 border-black/10 dark:border-white/10" />,
     a: ({ href, children }) => <a href={href} target={href?.startsWith("http") ? "_blank" : undefined} rel={href?.startsWith("http") ? "noopener noreferrer" : undefined} className="underline decoration-current/40 underline-offset-2 hover:decoration-current" style={{ color: accentColor }}>{children}</a>,
-    table: ({ children }) => <div className="my-3 max-w-full overflow-x-auto rounded-xl border border-black/10 dark:border-white/10"><table className="w-full min-w-[420px] border-collapse text-left text-[13px] leading-5">{children}</table></div>,
+    table: ({ children }) => <div className="my-3 block w-full min-w-0 max-w-full box-border overflow-x-auto rounded-xl border border-black/10 dark:border-white/10"><table className="w-full min-w-[420px] border-collapse text-left text-[13px] leading-5">{children}</table></div>,
     thead: ({ children }) => <thead className="bg-black/[0.045] dark:bg-white/[0.07]">{children}</thead>,
     th: ({ children }) => <th className="border-b border-black/10 px-3 py-2.5 text-left font-semibold dark:border-white/10">{children}</th>,
     td: ({ children }) => <td className="border-b border-black/[0.07] px-3 py-2.5 align-top font-normal dark:border-white/[0.08]">{children}</td>,
-    pre: ({ children }) => <div className="my-3 max-w-full overflow-x-auto rounded-2xl border border-black/10 bg-black/[0.035] p-3 text-[13px] leading-6 dark:border-white/10 dark:bg-white/[0.045] [&_code]:block [&_code]:whitespace-pre">{children}</div>,
+    pre: ({ children }) => <div className="my-3 block w-full min-w-0 max-w-full box-border overflow-x-auto rounded-2xl border border-black/10 bg-black/[0.035] p-3 text-[13px] leading-6 dark:border-white/10 dark:bg-white/[0.045] [&_code]:block [&_code]:whitespace-pre">{children}</div>,
     code: ({ className, children }) => {
       const language = /language-([\w-]+)/i.exec(className || "")?.[1]?.toLowerCase();
       const source = String(children ?? "").replace(/\n$/, "");
@@ -825,7 +897,7 @@ function AnswerMarkdown({ text, accentColor, appearance }: { text: string; accen
   };
 
   return (
-    <div className="scessaai-answer-markdown min-w-0 w-full max-w-full text-[15px] font-normal leading-6 [overflow-wrap:anywhere]">
+    <div className="scessaai-answer-markdown block box-border min-w-0 w-full max-w-full text-[15px] font-normal leading-6 [overflow-wrap:anywhere]">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>
     </div>
   );
@@ -1121,6 +1193,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   });
   const [messageMenuOpen, setMessageMenuOpen] = useState(false);
   const [messageMoreMenuId, setMessageMoreMenuId] = useState<number | null>(null);
+  const [messageSourcesMenuId, setMessageSourcesMenuId] = useState<number | null>(null);
   const [messageFeedback, setMessageFeedback] = useState<Record<number, "like" | "dislike" | null>>({});
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -1149,9 +1222,30 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const [composerTextHeight, setComposerTextHeight] = useState(40);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [recentChats, setRecentChats] = useState<RecentChat[]>([]);
+  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  const [chatMenuOpenId, setChatMenuOpenId] = useState<number | null>(null);
+  const [chatMenuPosition, setChatMenuPosition] = useState<{ top: number; left: number } | null>(null);
+  const chatMenuRef = useRef<HTMLDivElement | null>(null);
   const [greeting, setGreeting] = useState(greetings[0]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationStatus, setGenerationStatus] = useState<"thinking" | "searching" | "generating">("thinking");
+  const [generationPhraseIndex, setGenerationPhraseIndex] = useState(0);
   const [voiceActive, setVoiceActive] = useState(false);
+
+  useEffect(() => {
+    if (!isGenerating) {
+      setGenerationPhraseIndex(0);
+      return;
+    }
+
+    setGenerationPhraseIndex(0);
+    const phrases = GENERATION_STATUS_PHRASES[generationStatus];
+    const intervalId = window.setInterval(() => {
+      setGenerationPhraseIndex((current) => (current + 1) % phrases.length);
+    }, 2250);
+
+    return () => window.clearInterval(intervalId);
+  }, [isGenerating, generationStatus]);
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -1175,8 +1269,11 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const conversationRef = useRef<HTMLDivElement | null>(null);
+  const pendingPromptScrollIdRef = useRef<number | null>(null);
+  const suppressConversationScrollRef = useRef(false);
   const messageMenuRef = useRef<HTMLDivElement | null>(null);
   const messageMoreMenuRef = useRef<HTMLDivElement | null>(null);
+  const messageSourcesMenuRef = useRef<HTMLDivElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1447,12 +1544,23 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               const workspace = rawWorkspace ? JSON.parse(rawWorkspace) as {
                 messages?: ChatMessage[];
                 recentChats?: RecentChat[];
+                activeChatId?: number | null;
                 selectedModelId?: string;
                 powerLevel?: PowerLevel;
               } : null;
 
-              setMessages(Array.isArray(workspace?.messages) ? workspace.messages : []);
-              setRecentChats(Array.isArray(workspace?.recentChats) ? workspace.recentChats : []);
+              const restoredMessages = Array.isArray(workspace?.messages) ? workspace.messages : [];
+              const restoredChats = Array.isArray(workspace?.recentChats) ? workspace.recentChats : [];
+              const restoredActiveChatId = typeof workspace?.activeChatId === "number"
+                ? workspace.activeChatId
+                : (restoredMessages.length > 0 ? restoredChats[0]?.id ?? null : null);
+              setMessages(restoredMessages);
+              setActiveChatId(restoredActiveChatId);
+              setRecentChats(restoredChats.map((chat) => (
+                chat.id === restoredActiveChatId && !Array.isArray(chat.messages)
+                  ? { ...chat, messages: restoredMessages }
+                  : chat
+              )));
               if (typeof workspace?.selectedModelId === "string") {
                 setSelectedModelId(workspace.selectedModelId);
               }
@@ -1474,6 +1582,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             setAddAccountLoading(false);
             setMessages([]);
             setRecentChats([]);
+            setActiveChatId(null);
+            setChatMenuOpenId(null);
           }
         });
       })
@@ -1502,6 +1612,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         JSON.stringify({
           messages,
           recentChats,
+          activeChatId,
           selectedModelId,
           powerLevel,
         }),
@@ -1509,7 +1620,18 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     } catch (error) {
       console.error("Could not save this account's local chat workspace:", error);
     }
-  }, [user?.uid, messages, recentChats, selectedModelId, powerLevel]);
+  }, [user?.uid, messages, recentChats, activeChatId, selectedModelId, powerLevel]);
+
+  useEffect(() => {
+    if (activeChatId === null || messages.length === 0) return;
+    setRecentChats((previous) => {
+      const index = previous.findIndex((chat) => chat.id === activeChatId);
+      if (index < 0 || previous[index].messages === messages) return previous;
+      const next = [...previous];
+      next[index] = { ...next[index], messages };
+      return next;
+    });
+  }, [activeChatId, messages]);
 
   // --------------------------------------------------
   // Load only the selected providers' models
@@ -1672,6 +1794,18 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       }
 
       if (
+        messageSourcesMenuRef.current &&
+        !messageSourcesMenuRef.current.contains(target)
+      ) {
+        setMessageSourcesMenuId(null);
+      }
+
+      if (chatMenuRef.current && !chatMenuRef.current.contains(target)) {
+        setChatMenuOpenId(null);
+        setChatMenuPosition(null);
+      }
+
+      if (
         plusMenuRef.current &&
         !plusMenuRef.current.contains(target)
       ) {
@@ -1734,20 +1868,54 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   }, [input]);
 
   useEffect(() => {
-    if (messages.length === 0 || !isConversationAtBottom) return;
+    if (messages.length === 0) return;
 
-    requestAnimationFrame(() => {
+    const pendingPromptId = pendingPromptScrollIdRef.current;
+    const frameId = window.requestAnimationFrame(() => {
       const conversation = conversationRef.current;
       if (!conversation) return;
 
-      conversation.scrollTo({
-        top: conversation.scrollHeight,
-        behavior: "smooth",
-      });
+      if (pendingPromptId !== null) {
+        const promptElement = conversation.querySelector<HTMLElement>(
+          `[data-message-id="${pendingPromptId}"]`,
+        );
+
+        if (promptElement) {
+          const promptTop =
+            promptElement.getBoundingClientRect().top -
+            conversation.getBoundingClientRect().top +
+            conversation.scrollTop;
+
+          // Put the latest user prompt near the top; subsequent streamed tokens
+          // then keep the newest assistant answer anchored above the composer.
+          suppressConversationScrollRef.current = true;
+          conversation.scrollTo({ top: Math.max(0, promptTop - 16), behavior: "auto" });
+          pendingPromptScrollIdRef.current = null;
+          setIsConversationAtBottom(true);
+          window.setTimeout(() => {
+            suppressConversationScrollRef.current = false;
+          }, 100);
+          return;
+        }
+      }
+
+      if (!isConversationAtBottom) return;
+
+      // During generation, follow the growing answer so its latest text remains
+      // visible immediately above the fixed asking bar.
+      suppressConversationScrollRef.current = true;
+      conversation.scrollTo({ top: conversation.scrollHeight, behavior: "auto" });
+      window.setTimeout(() => {
+        suppressConversationScrollRef.current = false;
+      }, 100);
     });
+
+    return () => window.cancelAnimationFrame(frameId);
   }, [messages, isGenerating, isConversationAtBottom]);
 
   const handleConversationScroll = () => {
+    if (suppressConversationScrollRef.current) return;
+
     const conversation = conversationRef.current;
     if (!conversation) return;
 
@@ -2225,6 +2393,9 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     cancelActiveGeneration();
 
     setMessages([]);
+    setActiveChatId(null);
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
     setInput("");
     setSelectedPlusOptions([]);
     clearSelectedAttachments();
@@ -2250,13 +2421,18 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
   const handleDeleteChat = () => {
     cancelActiveGeneration();
-
+    if (activeChatId !== null) {
+      setRecentChats((previous) => previous.filter((chat) => chat.id !== activeChatId));
+    }
+    setActiveChatId(null);
     setMessages([]);
     setInput("");
     setSelectedPlusOptions([]);
     clearSelectedAttachments();
     setIsGenerating(false);
+    setGenerationStatus("thinking");
     setMessageMenuOpen(false);
+    setMessageSourcesMenuId(null);
     setIsConversationAtBottom(true);
   };
 
@@ -2338,24 +2514,33 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
     if (previousMessages.length === 0) {
       const titleSource = rawText || attachmentNames.join(", ") || "New chat";
+      setActiveChatId(userMessage.id);
       setRecentChats((previous) => [
         {
           id: userMessage.id,
           title: titleSource.length > 42 ? `${titleSource.slice(0, 42)}...` : titleSource,
           group: "Today",
+          messages: [],
         },
         ...previous,
       ]);
+    } else if (activeChatId === null) {
+      setActiveChatId(userMessage.id);
     }
 
-    setMessages([...previousMessages, userMessage]);
+    const assistantMessageId = userMessage.id + 1;
+    pendingPromptScrollIdRef.current = userMessage.id;
+    setMessages([
+      ...previousMessages,
+      userMessage,
+      { id: assistantMessageId, role: "assistant", text: "", isStreaming: true, sources: [] },
+    ]);
     setInput("");
     setSelectedPlusOptions([]);
     setIsGenerating(true);
+    setGenerationStatus("thinking");
     setVoiceActive(false);
     setIsConversationAtBottom(true);
-
-    requestAnimationFrame(() => scrollConversationToBottom());
 
     try {
       const token = await getIdToken(user);
@@ -2406,6 +2591,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         activeTools: activePlusOptions.filter(
           (option) => option !== "Study Mode" && option !== "Deep Research",
         ),
+        stream: true,
       };
 
       const requestBody =
@@ -2423,39 +2609,103 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         signal: controller.signal,
       });
 
-      let payload: {
+      type ChatApiPayload = {
         success?: boolean;
         reply?: string;
         error?: string;
+        sources?: WebSource[];
       };
 
-      try {
-        payload = await response.json();
-      } catch {
-        throw new Error("The backend returned an invalid response.");
+      const contentType = response.headers.get("content-type") || "";
+      if (contentType.includes("text/event-stream")) {
+        if (!response.ok || !response.body) {
+          throw new Error(`The request could not be completed (HTTP ${response.status}).`);
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let eventName = "message";
+        let completed: ChatApiPayload | null = null;
+        let streamError = "";
+
+        const handleStreamEvent = (name: string, dataText: string) => {
+          if (!dataText) return;
+          let data: Record<string, unknown>;
+          try { data = JSON.parse(dataText) as Record<string, unknown>; } catch { return; }
+
+          if (name === "status") {
+            const status = data.status;
+            if (status === "thinking" || status === "searching" || status === "generating") {
+              setGenerationStatus(status);
+            }
+            return;
+          }
+
+          if (name === "delta" && typeof data.delta === "string") {
+            setGenerationStatus("generating");
+            setMessages((current) => current.map((item) => item.id === assistantMessageId
+              ? { ...item, text: item.text + data.delta as string, isStreaming: true }
+              : item));
+            return;
+          }
+
+          if (name === "complete") {
+            completed = data as ChatApiPayload;
+            const sourceList = Array.isArray(data.sources)
+              ? data.sources.filter((item): item is WebSource => Boolean(item && typeof item === "object" && typeof (item as WebSource).url === "string" && /^https?:\/\//i.test((item as WebSource).url))).slice(0, 12)
+              : [];
+            setMessages((current) => current.map((item) => item.id === assistantMessageId
+              ? { ...item, text: typeof completed?.reply === "string" ? completed.reply : item.text, sources: sourceList, isStreaming: false }
+              : item));
+            return;
+          }
+
+          if (name === "error") {
+            streamError = typeof data.error === "string" ? data.error : "The AI response stream failed.";
+          }
+        };
+
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let newlineIndex: number;
+            while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
+              let line = buffer.slice(0, newlineIndex);
+              buffer = buffer.slice(newlineIndex + 1);
+              if (line.endsWith("\r")) line = line.slice(0, -1);
+              if (!line) { eventName = "message"; continue; }
+              if (line.startsWith(":")) continue;
+              if (line.startsWith("event:")) { eventName = line.slice(6).trim() || "message"; continue; }
+              if (line.startsWith("data:")) handleStreamEvent(eventName, line.slice(5).trim());
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+
+        if (controller.signal.aborted) return;
+        if (streamError) throw new Error(streamError);
+        if (!completed?.success || typeof completed.reply !== "string" || !completed.reply.trim()) {
+          throw new Error("The backend stream ended before a complete AI response arrived.");
+        }
+      } else {
+        let payload: ChatApiPayload;
+        try { payload = await response.json() as ChatApiPayload; }
+        catch { throw new Error("The backend returned an invalid response."); }
+
+        if (!response.ok || !payload.success) {
+          throw new Error(payload.error || `The request could not be completed (HTTP ${response.status}).`);
+        }
+        if (typeof payload.reply !== "string" || !payload.reply.trim()) {
+          throw new Error("The AI returned an empty response.");
+        }
+        setMessages((previous) => previous.map((item) => item.id === assistantMessageId
+          ? { ...item, text: payload.reply as string, sources: payload.sources ?? [], isStreaming: false }
+          : item));
       }
-
-      if (!response.ok || !payload.success) {
-        throw new Error(
-          payload.error ||
-            `The request could not be completed (HTTP ${response.status}).`,
-        );
-      }
-
-      if (typeof payload.reply !== "string" || !payload.reply.trim()) {
-        throw new Error("The AI returned an empty response.");
-      }
-
-      if (controller.signal.aborted) return;
-
-      setMessages((previous) => [
-        ...previous,
-        {
-          id: Date.now() + 1,
-          role: "assistant",
-          text: payload.reply as string,
-        },
-      ]);
     } catch (error) {
       if (
         controller.signal.aborted ||
@@ -2469,18 +2719,20 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           ? error.message
           : "Unable to connect to ScessaAI.";
 
-      setMessages((previous) => [
-        ...previous,
-        {
-          id: Date.now() + 1,
-          role: "assistant",
-          text: `Request failed: ${errorText}`,
-        },
-      ]);
+      setMessages((previous) => {
+        const hasPlaceholder = previous.some((item) => item.id === assistantMessageId);
+        if (!hasPlaceholder) {
+          return [...previous, { id: assistantMessageId, role: "assistant", text: `Request failed: ${errorText}` }];
+        }
+        return previous.map((item) => item.id === assistantMessageId
+          ? { ...item, text: item.text ? `${item.text}\n\nRequest failed: ${errorText}` : `Request failed: ${errorText}`, isStreaming: false }
+          : item);
+      });
     } finally {
       if (generationAbortRef.current === controller) {
         generationAbortRef.current = null;
         setIsGenerating(false);
+        setGenerationStatus("thinking");
       }
     }
   };
@@ -2488,6 +2740,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const handlePauseGeneration = () => {
     cancelActiveGeneration();
     setIsGenerating(false);
+    setGenerationStatus("thinking");
+    setMessages((previous) => previous.map((item) => item.isStreaming ? { ...item, isStreaming: false } : item));
   };
 
   const handleCopyMessage = async (text: string) => {
@@ -2554,11 +2808,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     clearSelectedAttachments();
     navigateToView("chat");
     setMessages(branchMessages);
+    setActiveChatId(branchId);
     setRecentChats((previous) => [
       {
         id: branchId,
         title: `Branch: ${branchTitleSource.length > 34 ? `${branchTitleSource.slice(0, 34)}...` : branchTitleSource}`,
         group: "Today",
+        messages: branchMessages,
       },
       ...previous,
     ]);
@@ -2574,6 +2830,185 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
     requestAnimationFrame(() => scrollConversationToBottom("smooth"));
   };
+
+  const openRecentChat = async (chat: RecentChat) => {
+    if (chat.isLocked && chat.lockSalt && chat.lockHash) {
+      const passphrase = window.prompt("This chat is locked. Enter its passphrase to open it:");
+      if (passphrase === null) return;
+      try {
+        const suppliedHash = await hashChatLockPassphrase(passphrase, chat.lockSalt);
+        if (suppliedHash !== chat.lockHash) {
+          window.alert("That passphrase is not correct.");
+          return;
+        }
+      } catch (error) {
+        console.error("Could not verify this chat lock:", error);
+        window.alert("Chat lock verification is unavailable in this browser.");
+        return;
+      }
+    }
+
+    if (!Array.isArray(chat.messages)) {
+      window.alert("This older chat does not have a saved message history on this device yet.");
+      return;
+    }
+
+    cancelActiveGeneration();
+    navigateToView("chat");
+    setMessages(chat.messages);
+    setActiveChatId(chat.id);
+    setInput("");
+    setSelectedPlusOptions([]);
+    clearSelectedAttachments();
+    setIsGenerating(false);
+    setVoiceActive(false);
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+    setMessageMenuOpen(false);
+    setPlusMenuOpen(false);
+    setModelMenuOpen(false);
+    setIsConversationAtBottom(true);
+    window.history.replaceState({ ScessaAIView: "chat" }, "", `/chat?chat=${chat.id}`);
+    requestAnimationFrame(() => scrollConversationToBottom("smooth"));
+  };
+
+  const toggleRecentChatPin = (chatId: number) => {
+    setRecentChats((previous) => previous.map((chat) => chat.id === chatId ? { ...chat, pinned: !chat.pinned } : chat));
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+  };
+
+  const renameRecentChat = (chat: RecentChat) => {
+    const nextTitle = window.prompt("Rename chat", chat.title);
+    if (nextTitle === null) return;
+    const trimmed = nextTitle.trim();
+    if (!trimmed) {
+      window.alert("Chat name cannot be empty.");
+      return;
+    }
+    setRecentChats((previous) => previous.map((item) => item.id === chat.id ? { ...item, title: trimmed } : item));
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+  };
+
+  const getRecentChatLink = (chat: RecentChat) => `${window.location.origin}/chat?chat=${chat.id}`;
+
+  const copyRecentChatLink = async (chat: RecentChat) => {
+    const link = getRecentChatLink(chat);
+    try {
+      await navigator.clipboard.writeText(link);
+      window.alert("Chat link copied.");
+    } catch {
+      window.prompt("Copy this chat link:", link);
+    }
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+  };
+
+  const shareRecentChat = async (chat: RecentChat) => {
+    const link = getRecentChatLink(chat);
+    try {
+      if (typeof navigator.share === "function") {
+        await navigator.share({ title: chat.title, text: `Open this ScessaAI chat: ${chat.title}`, url: link });
+      } else {
+        await navigator.clipboard.writeText(link);
+        window.alert("Chat link copied. You can share it now.");
+      }
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError")) {
+        try { await navigator.clipboard.writeText(link); window.alert("Chat link copied."); }
+        catch { window.prompt("Copy this chat link:", link); }
+      }
+    }
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+  };
+
+  const toggleRecentChatLock = async (chat: RecentChat) => {
+    if (chat.isLocked && chat.lockSalt && chat.lockHash) {
+      const passphrase = window.prompt("Enter this chat's passphrase to remove its lock:");
+      if (passphrase === null) return;
+      try {
+        const suppliedHash = await hashChatLockPassphrase(passphrase, chat.lockSalt);
+        if (suppliedHash !== chat.lockHash) {
+          window.alert("That passphrase is not correct.");
+          return;
+        }
+      } catch (error) {
+        console.error("Could not verify this chat lock:", error);
+        window.alert("Chat lock verification is unavailable in this browser.");
+        return;
+      }
+      setRecentChats((previous) => previous.map((item) => item.id === chat.id
+        ? { ...item, isLocked: false, lockSalt: undefined, lockHash: undefined }
+        : item));
+    } else {
+      const passphrase = window.prompt("Create a passphrase for this chat (at least 6 characters):");
+      if (passphrase === null) return;
+      if (passphrase.length < 6) {
+        window.alert("Use a passphrase with at least 6 characters.");
+        return;
+      }
+      const confirmation = window.prompt("Confirm the chat passphrase:");
+      if (confirmation !== passphrase) {
+        window.alert("The passphrases did not match. The chat was not locked.");
+        return;
+      }
+      try {
+        const salt = createChatLockSalt();
+        const hash = await hashChatLockPassphrase(passphrase, salt);
+        setRecentChats((previous) => previous.map((item) => item.id === chat.id
+          ? { ...item, isLocked: true, lockSalt: salt, lockHash: hash }
+          : item));
+        if (activeChatId === chat.id) {
+          cancelActiveGeneration();
+          setMessages([]);
+          setActiveChatId(null);
+          setIsGenerating(false);
+        }
+      } catch (error) {
+        console.error("Could not create this chat lock:", error);
+        window.alert("Chat lock could not be created in this browser.");
+        return;
+      }
+    }
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+  };
+
+  const moveRecentChatToProject = (chat: RecentChat) => {
+    const projectName = window.prompt("Enter the project name for this chat. Leave blank to remove it from a project:", chat.projectName || "");
+    if (projectName === null) return;
+    const trimmed = projectName.trim();
+    setRecentChats((previous) => previous.map((item) => item.id === chat.id
+      ? { ...item, projectName: trimmed || undefined }
+      : item));
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+  };
+
+  const deleteRecentChat = (chat: RecentChat) => {
+    if (!window.confirm(`Delete “${chat.title}”? This cannot be undone on this device.`)) return;
+    setRecentChats((previous) => previous.filter((item) => item.id !== chat.id));
+    if (activeChatId === chat.id) {
+      cancelActiveGeneration();
+      setMessages([]);
+      setActiveChatId(null);
+      setInput("");
+      setIsGenerating(false);
+      setIsConversationAtBottom(true);
+    }
+    setChatMenuOpenId(null);
+    setChatMenuPosition(null);
+  };
+
+  useEffect(() => {
+    if (!authReady || !user || recentChats.length === 0) return;
+    const requestedChatId = new URLSearchParams(window.location.search).get("chat");
+    if (!requestedChatId) return;
+    const target = recentChats.find((chat) => String(chat.id) === requestedChatId);
+    if (target && target.id !== activeChatId) void openRecentChat(target);
+  }, [authReady, user?.uid, recentChats, activeChatId]);
 
   const handleRetryMessage = (assistantMessageId: number) => {
     if (isGenerating) return;
@@ -3034,36 +3469,62 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       )}
 
       <style jsx global>{`
-        /* A low-opacity edge fade that visually merges the conversation into the header. */
+        /* Keep only a subtle top fade; no separate header panel or blur layer. */
         .scessaai-conversation-fade {
           height: 56px;
-          -webkit-backdrop-filter: blur(4px);
-          backdrop-filter: blur(4px);
-          transition: background 180ms ease, backdrop-filter 180ms ease;
+          pointer-events: none;
+          transition: opacity 180ms ease, background 180ms ease;
         }
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-conversation-fade {
           background: linear-gradient(
             180deg,
-            rgba(255, 255, 255, 0.48) 0%,
-            rgba(255, 255, 255, 0.22) 54%,
+            rgba(255, 255, 255, 0.24) 0%,
+            rgba(255, 255, 255, 0.10) 54%,
             rgba(255, 255, 255, 0) 100%
           );
         }
         .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-conversation-fade {
           background: linear-gradient(
             180deg,
-            rgba(9, 9, 11, 0.50) 0%,
-            rgba(9, 9, 11, 0.22) 54%,
+            rgba(9, 9, 11, 0.26) 0%,
+            rgba(9, 9, 11, 0.11) 54%,
             rgba(9, 9, 11, 0) 100%
           );
         }
 
         /* Structured assistant answers stay inside the message column and wrap long tokens safely. */
-        .scessaai-answer-markdown {
+        /* Keep every text node inside the available chat column. Flex children and
+           long URLs/identifiers must not size the answer wider than its parent. */
+        .scessaai-ai-answer,
+        .scessaai-answer-markdown,
+        .scessaai-answer-markdown > *,
+        .scessaai-answer-markdown :where(p, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, a, strong, em, span, td, th) {
+          box-sizing: border-box;
           min-width: 0;
           max-width: 100%;
           overflow-wrap: anywhere;
           word-break: normal;
+        }
+        .scessaai-answer-markdown {
+          display: block;
+          width: 100%;
+          white-space: normal;
+        }
+        .scessaai-answer-markdown p,
+        .scessaai-answer-markdown li,
+        .scessaai-answer-markdown h1,
+        .scessaai-answer-markdown h2,
+        .scessaai-answer-markdown h3,
+        .scessaai-answer-markdown h4,
+        .scessaai-answer-markdown h5,
+        .scessaai-answer-markdown h6 {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .scessaai-answer-markdown :not(pre) > code {
+          white-space: break-spaces;
+          overflow-wrap: anywhere;
+          word-break: break-word;
         }
         .scessaai-answer-markdown > :first-child { margin-top: 0; }
         .scessaai-answer-markdown > :last-child { margin-bottom: 0; }
@@ -3074,6 +3535,78 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           height: auto;
         }
         .scessaai-answer-chart svg text { font-family: inherit; }
+
+        /* The real ScessaAI scalloped badge rotates; the pointer/logo in its centre stays still. */
+        .scessaai-generation-badge-spin {
+          transform-box: view-box;
+          transform-origin: 628px 628px;
+          animation: scessaai-generation-badge-rotate 2.8s linear infinite;
+          will-change: transform;
+        }
+        @keyframes scessaai-generation-badge-rotate {
+          to { transform: rotate(360deg); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .scessaai-generation-badge-spin,
+          .scessaai-generation-status-shimmer::after,
+          .scessaai-generation-status-text {
+            animation: none !important;
+          }
+        }
+
+        /* Assistant text, status text and composer input share the exact same left/right inset. */
+        .scessaai-assistant-message-row,
+        .scessaai-generation-indicator {
+          padding-left: 20px;
+        }
+        .scessaai-assistant-message-row {
+          padding-right: 20px;
+        }
+        .scessaai-chat-composer-input-area {
+          padding-left: 20px !important;
+          padding-right: 20px !important;
+        }
+        .scessaai-generation-indicator {
+          min-width: 0;
+        }
+        .scessaai-generation-status-text {
+          display: inline-block;
+          position: relative;
+          animation: scessaai-generation-text-enter 420ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+        }
+        .scessaai-generation-status-shimmer {
+          position: relative;
+          display: inline-block;
+          max-width: min(72vw, 420px);
+          overflow: hidden;
+          padding: 2px 0;
+          line-height: 1.45;
+          color: #52525b;
+          isolation: isolate;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-generation-status-shimmer {
+          color: #d4d4d8;
+        }
+        .scessaai-generation-status-shimmer::after {
+          content: "";
+          position: absolute;
+          z-index: 1;
+          inset: 0;
+          pointer-events: none;
+          opacity: 0.34;
+          background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.95) 48%, transparent 100%);
+          background-size: 220% 100%;
+          animation: scessaai-generation-text-shimmer 1.5s ease-in-out infinite;
+          mix-blend-mode: screen;
+        }
+        @keyframes scessaai-generation-text-enter {
+          from { opacity: 0; transform: translateY(5px); filter: blur(1px); }
+          to { opacity: 1; transform: translateY(0); filter: blur(0); }
+        }
+        @keyframes scessaai-generation-text-shimmer {
+          0% { background-position: 120% 0; }
+          100% { background-position: -120% 0; }
+        }
 
         /* Message action rows line up with the same centered column as the composer. */
         .scessaai-message-action-row {
@@ -3886,6 +4419,17 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             padding-left: 8px !important;
             padding-right: 8px !important;
           }
+          .scessaai-assistant-message-row,
+          .scessaai-generation-indicator {
+            padding-left: 12px !important;
+          }
+          .scessaai-assistant-message-row {
+            padding-right: 12px !important;
+          }
+          .scessaai-chat-composer-input-area {
+            padding-left: 12px !important;
+            padding-right: 12px !important;
+          }
           .scessaai-chat-logo-hover {
             width: 54px !important;
             height: 54px !important;
@@ -4166,15 +4710,111 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                   Recent chats
                 </div>
 
-                {recentChats.map((chat) => (
-                  <button
+                {[...recentChats].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))).map((chat) => (
+                  <div
                     key={chat.id}
-                    type="button"
-                    className="scessaai-sidebar-hover-bubble flex h-10 w-full items-center rounded-full border border-transparent px-3 text-left text-[13px] transition-all duration-200"
+                    className={[
+                      "group relative flex h-10 w-full items-center rounded-full border border-transparent transition-all duration-200",
+                      activeChatId === chat.id
+                        ? (appearance === "dark" ? "bg-white/[0.10]" : "bg-black/[0.055]")
+                        : "hover:bg-black/[0.035] dark:hover:bg-white/[0.055]",
+                    ].join(" ")}
                   >
-                    <span className="truncate">{chat.title}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void openRecentChat(chat)}
+                      title={chat.title}
+                      className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-l-full pl-3 pr-1 text-left text-[13px]"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+                      {chat.projectName ? <span className="max-w-[62px] shrink-0 truncate text-[10px] text-neutral-400">{chat.projectName}</span> : null}
+                      {chat.isLocked ? <SidebarChatIcon name="lock" className="h-[13px] w-[13px] shrink-0 text-neutral-400" /> : null}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={chat.pinned ? `Unpin ${chat.title}` : `Pin ${chat.title}`}
+                      title={chat.pinned ? "Unpin chat" : "Pin chat"}
+                      onClick={() => toggleRecentChatPin(chat.id)}
+                      className={[
+                        "flex h-8 w-7 shrink-0 items-center justify-center rounded-full transition-colors",
+                        chat.pinned ? "text-neutral-800 dark:text-neutral-100" : "text-neutral-400",
+                      ].join(" ")}
+                    >
+                      <SidebarChatIcon name="pin" className="h-[15px] w-[15px]" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`More options for ${chat.title}`}
+                      aria-haspopup="menu"
+                      aria-expanded={chatMenuOpenId === chat.id}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (chatMenuOpenId === chat.id) {
+                          setChatMenuOpenId(null);
+                          setChatMenuPosition(null);
+                          return;
+                        }
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setChatMenuPosition({
+                          top: Math.max(8, Math.min(rect.top - 8, window.innerHeight - 342)),
+                          left: Math.min(rect.right + 8, window.innerWidth - 224),
+                        });
+                        setChatMenuOpenId(chat.id);
+                      }}
+                      className="mr-1 flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-black/[0.07] hover:text-neutral-800 dark:hover:bg-white/[0.10] dark:hover:text-neutral-100"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[17px] w-[17px]" fill="currentColor">
+                        <circle cx="5" cy="12" r="1.65" /><circle cx="12" cy="12" r="1.65" /><circle cx="19" cy="12" r="1.65" />
+                      </svg>
+                    </button>
+                  </div>
                 ))}
+
+                {chatMenuOpenId !== null && chatMenuPosition ? (() => {
+                  const selectedChat = recentChats.find((chat) => chat.id === chatMenuOpenId);
+                  if (!selectedChat) return null;
+                  const menuItems: { label: string; icon: SidebarChatIconName; action: () => void; danger?: boolean }[] = [
+                    { label: selectedChat.pinned ? "Unpin" : "Pin", icon: "pin", action: () => toggleRecentChatPin(selectedChat.id) },
+                    { label: "Rename", icon: "rename", action: () => renameRecentChat(selectedChat) },
+                    { label: "Share", icon: "share", action: () => void shareRecentChat(selectedChat) },
+                    { label: "Copy link", icon: "link", action: () => void copyRecentChatLink(selectedChat) },
+                    { label: selectedChat.isLocked ? "Unlock" : "Lock", icon: "lock", action: () => void toggleRecentChatLock(selectedChat) },
+                    { label: "Move to project", icon: "project", action: () => moveRecentChatToProject(selectedChat) },
+                    { label: "Delete", icon: "delete", action: () => deleteRecentChat(selectedChat), danger: true },
+                  ];
+                  return (
+                    <div
+                      ref={chatMenuRef}
+                      role="menu"
+                      aria-label={`Options for ${selectedChat.title}`}
+                      className="fixed z-[260] w-[208px] rounded-[17px] border p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.16)] backdrop-blur-xl"
+                      style={{
+                        top: chatMenuPosition.top,
+                        left: chatMenuPosition.left,
+                        backgroundColor: appearance === "dark" ? "rgba(35,35,39,0.98)" : "rgba(255,255,255,0.98)",
+                        borderColor: appearance === "dark" ? "rgba(255,255,255,0.13)" : "rgba(0,0,0,0.10)",
+                        color: appearance === "dark" ? "#f4f4f5" : "#262626",
+                      }}
+                    >
+                      {menuItems.map((item, index) => (
+                        <button
+                          key={item.label}
+                          type="button"
+                          role="menuitem"
+                          onClick={item.action}
+                          className={[
+                            "flex h-[37px] w-full items-center gap-3 rounded-[10px] px-2.5 text-left text-[13px] transition-colors",
+                            item.danger ? "text-red-500 hover:bg-red-500/[0.09]" : "hover:bg-black/[0.055] dark:hover:bg-white/[0.08]",
+                            index === 6 ? "mt-1 border-t border-black/[0.07] pt-1 dark:border-white/[0.10]" : "",
+                          ].join(" ")}
+                        >
+                          <SidebarChatIcon name={item.icon} className="h-[16px] w-[16px] shrink-0" />
+                          <span>{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })() : null}
               </div>
             </div>
 
@@ -4558,10 +5198,10 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               {/* HEADER */}
 
             <header
-              className="scessaai-chat-header relative z-20 flex h-[54px] shrink-0 items-center justify-end px-7"
-              style={{ backgroundColor: appearance === "dark" ? "#09090b" : "#ffffff", color: appearance === "dark" ? "#f4f4f5" : "#171717" }}
+              className="scessaai-chat-header pointer-events-none absolute right-0 top-0 z-30 flex h-[54px] items-center justify-end px-7"
+              style={{ backgroundColor: "transparent", border: 0, boxShadow: "none", color: appearance === "dark" ? "#f4f4f5" : "#171717" }}
             >
-              <div className="scessaai-chat-header-actions flex items-center gap-3">
+              <div className="scessaai-chat-header-actions pointer-events-auto flex items-center gap-3">
                 <div ref={messageMenuRef} className="relative">
                   <IconButton
                     src="/icons/message.svg"
@@ -4730,6 +5370,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                         return (
                           <div
                             key={message.id}
+                            data-message-id={message.id}
                             className="flex w-full min-w-0 flex-col items-end gap-1"
                           >
                             <div
@@ -4768,15 +5409,17 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                       return (
                         <div
                           key={message.id}
+                          data-message-id={message.id}
                           data-message-role="assistant"
-                          className="flex w-full min-w-0 flex-col items-start gap-1"
+                          className="scessaai-assistant-message-row flex w-full min-w-0 flex-col items-stretch gap-1"
                         >
                           <div
-                            className="scessaai-ai-answer min-w-0 w-full max-w-full break-words px-0 py-0 [overflow-wrap:anywhere]"
+                            className="scessaai-ai-answer block box-border min-w-0 w-full max-w-full self-stretch break-words px-0 py-0 [overflow-wrap:anywhere]"
                             style={{ color: appearance === "dark" ? "#f4f4f5" : "#171717" }}
                           >
                             <AnswerMarkdown text={message.text} accentColor={accentColor} appearance={appearance} />
                           </div>
+                          {message.text.trim().length > 0 && (
                           <div className="scessaai-message-action-row justify-start">
                             <MessageActionButton
                               src="/icons/copy.svg"
@@ -4847,23 +5490,98 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                                 </div>
                               )}
                             </div>
+                            {Array.isArray(message.sources) && message.sources.length > 0 && (
+                              <div ref={messageSourcesMenuId === message.id ? messageSourcesMenuRef : undefined} className="relative ml-1 shrink-0">
+                                <button
+                                  type="button"
+                                  aria-label={`Open ${message.sources.length} web sources`}
+                                  aria-expanded={messageSourcesMenuId === message.id}
+                                  onClick={() => setMessageSourcesMenuId((current) => current === message.id ? null : message.id)}
+                                  className="inline-flex h-[29px] max-w-[190px] items-center gap-1.5 rounded-full border border-black/[0.10] bg-black/[0.035] px-2.5 text-[10px] font-medium text-neutral-600 transition hover:bg-black/[0.07] dark:border-white/[0.12] dark:bg-white/[0.055] dark:text-zinc-300 dark:hover:bg-white/[0.10]"
+                                >
+                                  <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.2"/><path d="M2.5 8h11M8 2c1.4 1.5 2 3.5 2 6s-.6 4.5-2 6c-1.4-1.5-2-3.5-2-6s.6-4.5 2-6Z" stroke="currentColor" strokeWidth="1.1"/></svg>
+                                  <span className="truncate">{message.sources.length} sources</span>
+                                  <svg viewBox="0 0 12 12" aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${messageSourcesMenuId === message.id ? "rotate-180" : ""}`} fill="none"><path d="m2.5 4.5 3.5 3 3.5-3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                                </button>
+                                {messageSourcesMenuId === message.id && (
+                                  <div role="menu" aria-label="Web search sources" className="absolute left-0 top-[calc(100%+7px)] z-[125] max-h-64 w-[min(310px,calc(100vw-40px))] overflow-y-auto rounded-2xl border border-black/10 bg-white p-2 shadow-[0_12px_36px_rgba(0,0,0,0.14)] dark:border-white/10 dark:bg-[#202024]">
+                                    <p className="px-2 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-neutral-400">Sources used</p>
+                                    {message.sources.map((source, index) => (
+                                      <a key={`${source.url}-${index}`} role="menuitem" href={source.url} target="_blank" rel="noopener noreferrer" className="block rounded-xl px-2.5 py-2 text-left transition hover:bg-black/[0.045] dark:hover:bg-white/[0.07]">
+                                        <span className="block truncate text-[12px] font-medium text-neutral-800 dark:text-zinc-100">{source.title || source.domain}</span>
+                                        <span className="mt-0.5 block truncate text-[10px] text-neutral-500 dark:text-zinc-400">{source.domain}</span>
+                                      </a>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
+                          )}
                         </div>
                       );
                     })}
 
-                    {isGenerating && (
-                      <div className="flex w-full justify-start">
-                        <div
-                          aria-label="ScessaAI is responding"
-                          className="flex h-11 w-fit min-w-[76px] items-center rounded-full border border-[#e7e7e7] bg-white px-5 shadow-[0_2px_5px_rgba(0,0,0,0.045)]"
+                    {isGenerating && !messages.some((item) => item.role === "assistant" && item.isStreaming && item.text) && (
+                      <div
+                        className="scessaai-generation-indicator flex w-full items-center justify-start gap-3 pb-[265px]"
+                        data-scessaai-generation-indicator="true"
+                      >
+                        <span className="scessaai-thinking-badge flex h-7 w-7 shrink-0 items-center justify-center" aria-hidden="true">
+                          <svg
+                            viewBox="0 0 1256 1256"
+                            width="28"
+                            height="28"
+                            className="h-7 w-7 overflow-visible"
+                            focusable="false"
+                          >
+                            <defs>
+                              <clipPath id="scessaai-generation-pointer-clip">
+                                <path d={SCESSAAI_POINTER_PATH} />
+                              </clipPath>
+                            </defs>
+                            <g className="scessaai-generation-badge-spin">
+                              <path
+                                d={SCESSAAI_BADGE_RING_PATH}
+                                fill="none"
+                                stroke={appearance === "dark" ? "#ffffff" : "#171717"}
+                                strokeWidth="76"
+                                strokeLinejoin="round"
+                                strokeLinecap="round"
+                              />
+                            </g>
+                            <path
+                              d={SCESSAAI_POINTER_PATH}
+                              fill={appearance === "dark" ? "#ffffff" : "#171717"}
+                              stroke={appearance === "dark" ? "#ffffff" : "#171717"}
+                              strokeWidth="76"
+                              strokeLinejoin="round"
+                              strokeLinecap="round"
+                            />
+                            <image
+                              href={appearance === "dark" ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"}
+                              x="0"
+                              y="0"
+                              width="1256"
+                              height="1256"
+                              preserveAspectRatio="xMidYMid meet"
+                              clipPath="url(#scessaai-generation-pointer-clip)"
+                            />
+                          </svg>
+                        </span>
+                        <span
+                          aria-live="polite"
+                          aria-atomic="true"
+                          aria-label={generationStatus === "searching" ? "ScessaAI is searching the web" : generationStatus === "generating" ? "ScessaAI is writing a response" : "ScessaAI is thinking"}
+                          className="scessaai-generation-status-shimmer text-[14px] font-medium"
                         >
-                          <div className="flex items-center gap-1.5">
-                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-black/60 [animation-delay:-0.2s]" />
-                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-black/60 [animation-delay:-0.1s]" />
-                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-black/60" />
-                          </div>
-                        </div>
+                          <span
+                            key={`${generationStatus}-${generationPhraseIndex}`}
+                            className="scessaai-generation-status-text"
+                          >
+                            {GENERATION_STATUS_PHRASES[generationStatus][generationPhraseIndex]}
+                          </span>
+                        </span>
                       </div>
                     )}
                   </div>
