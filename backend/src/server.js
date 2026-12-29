@@ -266,6 +266,35 @@ function isSupabaseConfigurationError(error) {
   );
 }
 
+function redactSupabaseDiagnosticText(value) {
+  if (typeof value !== "string" || !value) return null;
+
+  return value
+    // Keep constraint/table/column names while hiding account-specific IDs.
+    .replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi,
+      "[redacted-uuid]"
+    )
+    .replace(
+      /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
+      "[redacted-email]"
+    )
+    .slice(0, 1500);
+}
+
+function getSafeSupabaseErrorDiagnostics(error) {
+  return {
+    code:
+      typeof error?.code === "string"
+        ? error.code
+        : "SUPABASE_QUERY_FAILED",
+    message: redactSupabaseDiagnosticText(error?.message),
+    details: redactSupabaseDiagnosticText(error?.details),
+    hint: redactSupabaseDiagnosticText(error?.hint),
+    status: error?.status ?? null,
+  };
+}
+
 function throwSupabaseError(error, context) {
   if (!error) return;
 
@@ -3409,7 +3438,7 @@ app.post(
       } catch (persistenceError) {
         console.error(
           "Chat persistence failed:",
-          persistenceError.code || persistenceError.message
+          getSafeSupabaseErrorDiagnostics(persistenceError)
         );
       }
 
@@ -3430,7 +3459,7 @@ app.post(
       } catch (usageError) {
         console.error(
           "Could not record provider usage:",
-          usageError.code || usageError.message
+          getSafeSupabaseErrorDiagnostics(usageError)
         );
       }
 
