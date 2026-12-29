@@ -2011,7 +2011,7 @@ async function recordChatUsage(
       provider: "openrouter",
       model_id: normalizedModelId,
       mode_key: modeKey,
-      request_status: "completed",
+      request_status: "succeeded",
       input_tokens: promptTokens,
       output_tokens: completionTokens,
       total_tokens: totalTokens,
@@ -2605,6 +2605,7 @@ async function saveChatTurn({
   projectId,
   mode,
   modelId,
+  modelProfileKey,
   powerLevel,
   userContent,
   assistantContent,
@@ -2679,7 +2680,8 @@ async function saveChatTurn({
         user_id: userId,
         title,
         status: "active",
-        selected_model_id: modelId,
+        // This FK references scessaai_model_catalog.model_key, not the provider model ID.
+        selected_model_id: modelProfileKey,
         selected_mode: mode || null,
         power_level: Math.max(
           1,
@@ -2797,7 +2799,8 @@ async function saveChatTurn({
   } = await supabase
     .from("scessaai_chat_conversations")
     .update({
-      selected_model_id: modelId,
+      // Keep the app profile key here; provider model IDs are stored on messages.
+      selected_model_id: modelProfileKey,
       selected_mode: mode || null,
       last_message_at: now,
       updated_at: now,
@@ -2856,6 +2859,15 @@ app.post(
       typeof body.mode === "string"
         ? body.mode.trim()
         : "";
+
+    // Conversation.selected_model_id references the ScessaAI profile catalog.
+    // The provider model selected in the UI is stored separately as model_id.
+    const conversationMode = PRODUCT_MODES.some(
+      (profile) => profile.id === mode
+    )
+      ? mode
+      : "vision-pro";
+    const conversationModelProfileKey = `mode:${conversationMode}`;
 
     const requestedModel =
       typeof body.model === "string"
@@ -3428,8 +3440,9 @@ app.post(
           userId: req.supabaseUser.id,
           requestedConversationId: body.conversationId,
           projectId: body.projectId,
-          mode,
+          mode: conversationMode,
           modelId: responseModel,
+          modelProfileKey: conversationModelProfileKey,
           powerLevel: body.powerLevel,
           userContent: lastUserMessage.content,
           assistantContent: reply,
@@ -3451,7 +3464,7 @@ app.post(
           providerResponseId,
           {
             kind: "chat",
-            mode,
+            mode: conversationMode,
             conversationId: savedTurn?.conversationId || null,
             messageId: savedTurn?.assistantMessageId || null,
           }
