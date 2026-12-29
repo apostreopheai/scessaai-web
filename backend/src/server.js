@@ -3304,13 +3304,25 @@ app.post(
       }
 
       if (!response.ok) {
-        console.error(
-          "OpenRouter request failed with HTTP",
-          response.status,
-          payload?.error?.code ||
-            payload?.error?.message ||
-            "Unknown upstream error"
-        );
+        const providerError =
+          payload?.error && typeof payload.error === "object"
+            ? payload.error
+            : {};
+        const providerMetadata =
+          providerError.metadata && typeof providerError.metadata === "object"
+            ? providerError.metadata
+            : {};
+
+        // Log only provider diagnostics; never log API keys or user prompts.
+        console.error("OpenRouter request failed:", {
+          httpStatus: response.status,
+          errorCode: providerError.code ?? null,
+          errorMessage: providerError.message ?? null,
+          limitSource: providerMetadata.limit_source ?? null,
+          reason: providerMetadata.reason ?? null,
+          remedyHint: providerMetadata.remedy_hint ?? null,
+          retryAfter: response.headers.get("retry-after"),
+        });
 
         if (
           response.status === 400 ||
