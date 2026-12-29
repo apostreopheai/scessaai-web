@@ -1,13 +1,16 @@
 "use client";
 
 import Image from "next/image";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   ChangeEvent,
   DragEvent as ReactDragEvent,
   KeyboardEvent,
   WheelEvent,
+  ReactNode,
 } from "react";
 import { getApps, initializeApp } from "firebase/app";
 import type { Auth, User } from "firebase/auth";
@@ -36,8 +39,12 @@ import LibraryInterface from "@/components/library-interface";
 import ImageInterface from "@/components/image-interface";
 import ProjectsInterface from "@/components/projects-interface";
 
-const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:4000";
+const BACKEND_URL = (
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  (process.env.NODE_ENV === "production"
+    ? "https://scessaai-backend.vercel.app"
+    : "http://localhost:4000")
+).replace(/\/$/, "");
 
 const DEFAULT_AUTH_APP_NAME = "[DEFAULT]";
 const ACTIVE_AUTH_APP_STORAGE_KEY = "scessa-active-auth-app";
@@ -505,6 +512,17 @@ async function fetchAllowedModels(signal?: AbortSignal) {
   );
 }
 
+function formatMessageDateTime(messageId: number) {
+  const timestamp = Number.isFinite(messageId) && messageId > 100_000_000_000
+    ? messageId
+    : Date.now();
+
+  return new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(timestamp));
+}
+
 function renderMessageWithLinks(messageText: string, accent: string) {
   const urlPattern = /(https?:\/\/[^\s<>"']+)/g;
   const parts = messageText.split(urlPattern);
@@ -534,6 +552,285 @@ function renderMessageWithLinks(messageText: string, accent: string) {
   });
 }
 
+
+type AnswerChartSeries = {
+  name?: string;
+  values: number[];
+};
+
+type AnswerChartSpec = {
+  type: "bar" | "line" | "doughnut" | "donut";
+  title?: string;
+  xLabel?: string;
+  yLabel?: string;
+  categories: string[];
+  series: AnswerChartSeries[];
+};
+
+const ANSWER_CHART_COLORS = [
+  "var(--scessaai-accent, #5b5bd6)",
+  "#159b78",
+  "#d58a32",
+  "#8b6acb",
+  "#3988c9",
+  "#c46c86",
+];
+
+function AnswerChart({ source, appearance }: { source: string; appearance: "light" | "dark" }) {
+  let spec: AnswerChartSpec | null = null;
+
+  try {
+    const parsed = JSON.parse(source) as Partial<AnswerChartSpec>;
+    const type = parsed.type === "donut" ? "doughnut" : parsed.type;
+    const categories = Array.isArray(parsed.categories) ? parsed.categories : [];
+    const series = Array.isArray(parsed.series) ? parsed.series : [];
+    const validSeries = series.every((item) =>
+      item &&
+      Array.isArray(item.values) &&
+      item.values.length === categories.length &&
+      item.values.every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0),
+    );
+
+    if (
+      (type === "bar" || type === "line" || type === "doughnut") &&
+      categories.length >= 2 &&
+      categories.length <= 24 &&
+      series.length >= 1 &&
+      series.length <= 6 &&
+      validSeries &&
+      (type !== "doughnut" || series.length === 1)
+    ) {
+      spec = {
+        type,
+        title: typeof parsed.title === "string" ? parsed.title : undefined,
+        xLabel: typeof parsed.xLabel === "string" ? parsed.xLabel : undefined,
+        yLabel: typeof parsed.yLabel === "string" ? parsed.yLabel : undefined,
+        categories: categories.map((value) => String(value)),
+        series: series as AnswerChartSeries[],
+      };
+    }
+  } catch {
+    spec = null;
+  }
+
+  if (!spec) {
+    return (
+      <pre className="my-3 max-w-full overflow-x-auto rounded-2xl border border-black/10 bg-black/[0.035] p-3 text-xs dark:border-white/10 dark:bg-white/[0.045]">
+        <code>{source}</code>
+      </pre>
+    );
+  }
+
+  const width = 720;
+  const height = 350;
+  const left = 58;
+  const right = 22;
+  const top = 34;
+  const bottom = 66;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const values = spec.series.flatMap((item) => item.values);
+  const maximum = Math.max(1, ...values);
+  const gridColor = appearance === "dark" ? "rgba(255,255,255,.13)" : "rgba(0,0,0,.10)";
+  const textColor = appearance === "dark" ? "#d4d4d8" : "#52525b";
+  const background = appearance === "dark" ? "#17171b" : "#ffffff";
+  const fmt = (value: number) => new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(value);
+
+  const legend = spec.type === "doughnut"
+    ? spec.categories.map((name, index) => ({ name, color: ANSWER_CHART_COLORS[index % ANSWER_CHART_COLORS.length] }))
+    : spec.series.map((item, index) => ({ name: item.name || `Series ${index + 1}`, color: ANSWER_CHART_COLORS[index % ANSWER_CHART_COLORS.length] }));
+
+  let doughnutPaths: Array<{ path: string; color: string }> = [];
+  if (spec.type === "doughnut") {
+    const valuesForSlices = spec.series[0].values;
+    const total = valuesForSlices.reduce((sum, value) => sum + value, 0);
+    if (total > 0) {
+      let angle = -Math.PI / 2;
+      const cx = width / 2;
+      const cy = 174;
+      const outerRadius = 112;
+      const innerRadius = 66;
+      doughnutPaths = valuesForSlices.map((value, index) => {
+        const nextAngle = angle + (value / total) * Math.PI * 2;
+        const x1 = cx + Math.cos(angle) * outerRadius;
+        const y1 = cy + Math.sin(angle) * outerRadius;
+        const x2 = cx + Math.cos(nextAngle) * outerRadius;
+        const y2 = cy + Math.sin(nextAngle) * outerRadius;
+        const ix2 = cx + Math.cos(nextAngle) * innerRadius;
+        const iy2 = cy + Math.sin(nextAngle) * innerRadius;
+        const ix1 = cx + Math.cos(angle) * innerRadius;
+        const iy1 = cy + Math.sin(angle) * innerRadius;
+        const largeArc = nextAngle - angle > Math.PI ? 1 : 0;
+        const path = [
+          `M ${x1} ${y1}`,
+          `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${x2} ${y2}`,
+          `L ${ix2} ${iy2}`,
+          `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${ix1} ${iy1}`,
+          "Z",
+        ].join(" ");
+        angle = nextAngle;
+        return { path, color: ANSWER_CHART_COLORS[index % ANSWER_CHART_COLORS.length] };
+      });
+    }
+  }
+
+  return (
+    <section className="scessaai-answer-chart my-4 min-w-0 max-w-full overflow-hidden rounded-[20px] border p-3 sm:p-4" style={{ background, borderColor: gridColor, color: appearance === "dark" ? "#f4f4f5" : "#18181b" }}>
+      {spec.title && <h4 className="mb-2 px-1 text-[14px] font-semibold leading-5">{spec.title}</h4>}
+      <div className="w-full min-w-0 overflow-hidden">
+        <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={spec.title || `${spec.type} chart`} className="block h-auto w-full max-w-full">
+          {spec.type === "doughnut" ? (
+            <>
+              {doughnutPaths.map((slice, index) => <path key={index} d={slice.path} fill={slice.color} stroke={background} strokeWidth="2" />)}
+              <text x={width / 2} y="170" textAnchor="middle" fill={textColor} fontSize="13">Total</text>
+              <text x={width / 2} y="194" textAnchor="middle" fill="currentColor" fontSize="21" fontWeight="600">{fmt(values.reduce((sum, value) => sum + value, 0))}</text>
+            </>
+          ) : (
+            <>
+              {[0, 1, 2, 3, 4].map((tick) => {
+                const y = top + (plotHeight / 4) * tick;
+                const value = maximum * (1 - tick / 4);
+                return (
+                  <g key={tick}>
+                    <line x1={left} y1={y} x2={width - right} y2={y} stroke={gridColor} strokeDasharray={tick === 4 ? "0" : "4 5"} />
+                    <text x={left - 10} y={y + 4} textAnchor="end" fontSize="11" fill={textColor}>{fmt(value)}</text>
+                  </g>
+                );
+              })}
+              {spec.type === "bar" && spec.series.map((item, seriesIndex) => {
+                const groupWidth = plotWidth / spec!.categories.length;
+                const availableWidth = groupWidth * 0.72;
+                const barWidth = Math.min(36, availableWidth / spec!.series.length);
+                return item.values.map((value, categoryIndex) => {
+                  const x = left + categoryIndex * groupWidth + (groupWidth - barWidth * spec!.series.length) / 2 + seriesIndex * barWidth;
+                  const barHeight = (value / maximum) * plotHeight;
+                  return <rect key={`${seriesIndex}-${categoryIndex}`} x={x} y={top + plotHeight - barHeight} width={Math.max(2, barWidth - 3)} height={barHeight} rx="5" fill={ANSWER_CHART_COLORS[seriesIndex % ANSWER_CHART_COLORS.length]} opacity=".92" />;
+                });
+              })}
+              {spec.type === "line" && spec.series.map((item, seriesIndex) => {
+                const groupWidth = plotWidth / Math.max(1, spec!.categories.length - 1);
+                const points = item.values.map((value, index) => ({
+                  x: left + index * groupWidth,
+                  y: top + plotHeight - (value / maximum) * plotHeight,
+                }));
+                const d = points.map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`).join(" ");
+                return (
+                  <g key={seriesIndex}>
+                    <path d={d} fill="none" stroke={ANSWER_CHART_COLORS[seriesIndex % ANSWER_CHART_COLORS.length]} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                    {points.map((point, pointIndex) => <circle key={pointIndex} cx={point.x} cy={point.y} r="4.5" fill={ANSWER_CHART_COLORS[seriesIndex % ANSWER_CHART_COLORS.length]} stroke={background} strokeWidth="2" />)}
+                  </g>
+                );
+              })}
+              {spec.categories.map((category, index) => {
+                const groupWidth = plotWidth / spec!.categories.length;
+                const x = spec!.type === "line"
+                  ? left + index * (plotWidth / Math.max(1, spec!.categories.length - 1))
+                  : left + index * groupWidth + groupWidth / 2;
+                const label = category.length > 13 ? `${category.slice(0, 12)}…` : category;
+                return <text key={index} x={x} y={top + plotHeight + 24} textAnchor="middle" fontSize="11" fill={textColor}>{label}</text>;
+              })}
+            </>
+          )}
+        </svg>
+      </div>
+      {(spec.xLabel || spec.yLabel) && (
+        <div className="mt-1 flex flex-wrap justify-between gap-2 px-1 text-[10px] opacity-65">
+          <span>{spec.xLabel || ""}</span><span>{spec.yLabel || ""}</span>
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-1">
+        {legend.map((item, index) => (
+          <span key={`${item.name}-${index}`} className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-4" style={{ color: textColor }}>
+            <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: item.color }} />
+            <span className="max-w-[180px] truncate">{item.name}</span>
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MermaidDiagram({ code, appearance }: { code: string; appearance: "light" | "dark" }) {
+  const reactId = useId();
+  const safeId = `scessaai-mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const [svg, setSvg] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSvg("");
+    setFailed(false);
+
+    void import("mermaid")
+      .then(async (module) => {
+        const mermaid = module.default;
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          theme: appearance === "dark" ? "dark" : "neutral",
+          fontFamily: "inherit",
+        });
+        return mermaid.render(safeId, code);
+      })
+      .then((result) => {
+        if (!cancelled) setSvg(result.svg);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [appearance, code, safeId]);
+
+  if (failed) {
+    return <pre className="my-3 max-w-full overflow-x-auto rounded-2xl border border-black/10 bg-black/[0.035] p-3 text-xs dark:border-white/10 dark:bg-white/[0.045]"><code>{code}</code></pre>;
+  }
+
+  if (!svg) {
+    return <div role="status" className="my-3 flex min-h-24 items-center justify-center rounded-2xl border border-black/10 text-xs text-neutral-500 dark:border-white/10 dark:text-neutral-400">Preparing diagram…</div>;
+  }
+
+  return <div className="scessaai-answer-diagram my-4 min-w-0 max-w-full overflow-x-auto rounded-[18px] border border-black/10 bg-white p-3 dark:border-white/10 dark:bg-[#17171b]" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
+function AnswerMarkdown({ text, accentColor, appearance }: { text: string; accentColor: string; appearance: "light" | "dark" }) {
+  const components: Components = {
+    h1: ({ children }) => <h2 className="mb-3 mt-6 text-[23px] font-semibold leading-[1.25] tracking-[-0.025em] first:mt-0">{children}</h2>,
+    h2: ({ children }) => <h3 className="mb-2.5 mt-5 text-[20px] font-semibold leading-[1.3] tracking-[-0.02em] first:mt-0">{children}</h3>,
+    h3: ({ children }) => <h4 className="mb-2 mt-4 text-[17px] font-semibold leading-[1.35] first:mt-0">{children}</h4>,
+    h4: ({ children }) => <h5 className="mb-1.5 mt-3 text-[15px] font-semibold leading-6 first:mt-0">{children}</h5>,
+    p: ({ children }) => <p className="my-2.5 whitespace-normal text-[15px] font-normal leading-[1.72] last:mb-0">{children}</p>,
+    strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+    em: ({ children }) => <em className="italic">{children}</em>,
+    ul: ({ children }) => <ul className="my-2.5 list-disc space-y-1.5 pl-6 text-[15px] font-normal leading-[1.68] marker:opacity-75">{children}</ul>,
+    ol: ({ children }) => <ol className="my-2.5 list-decimal space-y-1.5 pl-6 text-[15px] font-normal leading-[1.68] marker:font-normal marker:opacity-75">{children}</ol>,
+    li: ({ children }) => <li className="pl-0.5 font-normal">{children}</li>,
+    blockquote: ({ children }) => <blockquote className="my-3 border-l-[3px] pl-4 text-[14px] leading-6 opacity-85" style={{ borderColor: accentColor }}>{children}</blockquote>,
+    hr: () => <hr className="my-5 border-black/10 dark:border-white/10" />,
+    a: ({ href, children }) => <a href={href} target={href?.startsWith("http") ? "_blank" : undefined} rel={href?.startsWith("http") ? "noopener noreferrer" : undefined} className="underline decoration-current/40 underline-offset-2 hover:decoration-current" style={{ color: accentColor }}>{children}</a>,
+    table: ({ children }) => <div className="my-3 max-w-full overflow-x-auto rounded-xl border border-black/10 dark:border-white/10"><table className="w-full min-w-[420px] border-collapse text-left text-[13px] leading-5">{children}</table></div>,
+    thead: ({ children }) => <thead className="bg-black/[0.045] dark:bg-white/[0.07]">{children}</thead>,
+    th: ({ children }) => <th className="border-b border-black/10 px-3 py-2.5 text-left font-semibold dark:border-white/10">{children}</th>,
+    td: ({ children }) => <td className="border-b border-black/[0.07] px-3 py-2.5 align-top font-normal dark:border-white/[0.08]">{children}</td>,
+    pre: ({ children }) => <div className="my-3 max-w-full overflow-x-auto rounded-2xl border border-black/10 bg-black/[0.035] p-3 text-[13px] leading-6 dark:border-white/10 dark:bg-white/[0.045] [&_code]:block [&_code]:whitespace-pre">{children}</div>,
+    code: ({ className, children }) => {
+      const language = /language-([\w-]+)/i.exec(className || "")?.[1]?.toLowerCase();
+      const source = String(children ?? "").replace(/\n$/, "");
+      if (language === "mermaid") return <MermaidDiagram code={source} appearance={appearance} />;
+      if (language === "chart") return <AnswerChart source={source} appearance={appearance} />;
+      return <code className={className ? "font-mono text-[12px]" : "rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[0.88em] dark:bg-white/[0.09]"}>{children}</code>;
+    },
+  };
+
+  return (
+    <div className="scessaai-answer-markdown min-w-0 w-full max-w-full text-[15px] font-normal leading-6 [overflow-wrap:anywhere]">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>
+    </div>
+  );
+}
+
 function IconButton({
   src,
   alt,
@@ -560,6 +857,42 @@ function IconButton({
         width={18}
         height={18}
         className="scessaai-sidebar-icon h-[18px] w-[18px] object-contain"
+      />
+    </button>
+  );
+}
+
+function MessageActionButton({
+  src,
+  label,
+  onClick,
+  active = false,
+  disabled = false,
+}: {
+  src: string;
+  label: string;
+  onClick: () => void;
+  active?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={active ? true : undefined}
+      title={label}
+      data-scessaai-tooltip={label}
+      data-scessaai-tooltip-side="top"
+      disabled={disabled}
+      onClick={onClick}
+      className={`scessaai-message-action-button flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-transparent transition-all duration-150 ${active ? "is-active" : ""}`}
+    >
+      <Image
+        src={src}
+        alt=""
+        width={17}
+        height={17}
+        className="scessaai-message-action-icon h-[17px] w-[17px] object-contain"
       />
     </button>
   );
@@ -787,6 +1120,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     }
   });
   const [messageMenuOpen, setMessageMenuOpen] = useState(false);
+  const [messageMoreMenuId, setMessageMoreMenuId] = useState<number | null>(null);
+  const [messageFeedback, setMessageFeedback] = useState<Record<number, "like" | "dislike" | null>>({});
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
@@ -841,6 +1176,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const messageMenuRef = useRef<HTMLDivElement | null>(null);
+  const messageMoreMenuRef = useRef<HTMLDivElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1326,6 +1662,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         !messageMenuRef.current.contains(target)
       ) {
         setMessageMenuOpen(false);
+      }
+
+      if (
+        messageMoreMenuRef.current &&
+        !messageMoreMenuRef.current.contains(target)
+      ) {
+        setMessageMoreMenuId(null);
       }
 
       if (
@@ -1917,9 +2260,12 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     setIsConversationAtBottom(true);
   };
 
-  const handleSendMessage = async () => {
-    const rawText = input.trim();
-    const activePlusOptions = [...selectedPlusOptions];
+  const handleSendMessage = async (retryContext?: {
+    text: string;
+    history: ChatMessage[];
+  }) => {
+    const rawText = (retryContext?.text ?? input).trim();
+    const activePlusOptions = retryContext ? [] : [...selectedPlusOptions];
     const studyMode = activePlusOptions.includes("Study Mode");
     const deepResearch = activePlusOptions.includes("Deep Research");
 
@@ -1930,12 +2276,16 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       return;
     }
 
-    const attachmentsForThisUser = selectedAttachments.filter(
-      (attachment) => attachment.ownerUser.uid === user.uid,
-    );
-    const attachmentsFromAnotherAccount = selectedAttachments.some(
-      (attachment) => attachment.ownerUser.uid !== user.uid,
-    );
+    const attachmentsForThisUser = retryContext
+      ? []
+      : selectedAttachments.filter(
+          (attachment) => attachment.ownerUser.uid === user.uid,
+        );
+    const attachmentsFromAnotherAccount = retryContext
+      ? false
+      : selectedAttachments.some(
+          (attachment) => attachment.ownerUser.uid !== user.uid,
+        );
 
     if (attachmentsFromAnotherAccount) {
       setMessages((previous) => [
@@ -1949,7 +2299,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       return;
     }
 
-    if (selectedAttachments.some((attachment) => !attachment.ready || !attachment.storagePath)) {
+    if (!retryContext && selectedAttachments.some((attachment) => !attachment.ready || !attachment.storagePath)) {
       setMessages((previous) => [
         ...previous,
         {
@@ -1979,7 +2329,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     const controller = new AbortController();
     generationAbortRef.current = controller;
 
-    const previousMessages = messages;
+    const previousMessages = retryContext?.history ?? messages;
     const userMessage: ChatMessage = {
       id: Date.now(),
       role: "user",
@@ -1998,7 +2348,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       ]);
     }
 
-    setMessages((previous) => [...previous, userMessage]);
+    setMessages([...previousMessages, userMessage]);
     setInput("");
     setSelectedPlusOptions([]);
     setIsGenerating(true);
@@ -2138,6 +2488,107 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const handlePauseGeneration = () => {
     cancelActiveGeneration();
     setIsGenerating(false);
+  };
+
+  const handleCopyMessage = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      console.error("Could not copy this ScessaAI message:", error);
+    }
+  };
+
+  const handleShareMessage = async (text: string) => {
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: "ScessaAI message", text });
+        return;
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return;
+        console.warn("Native message sharing was unavailable:", error);
+      }
+    }
+
+    await handleCopyMessage(text);
+  };
+
+  const handleEditMessage = (messageId: number) => {
+    const messageIndex = messages.findIndex((message) => message.id === messageId);
+    if (messageIndex < 0 || messages[messageIndex].role !== "user") return;
+
+    const message = messages[messageIndex];
+    setInput(message.text);
+    setMessages(messages.slice(0, messageIndex));
+    setMessageMoreMenuId(null);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  };
+
+  const handleMessageFeedback = (messageId: number, value: "like" | "dislike") => {
+    setMessageFeedback((previous) => ({
+      ...previous,
+      [messageId]: previous[messageId] === value ? null : value,
+    }));
+  };
+
+  const handleReadMessage = (text: string) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = document.documentElement.lang || navigator.language || "en-IN";
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleBranchMessage = (messageId: number) => {
+    const messageIndex = messages.findIndex((message) => message.id === messageId);
+    if (messageIndex < 0) return;
+
+    const branchMessages = messages.slice(0, messageIndex + 1);
+    const lastUserMessage = [...branchMessages].reverse().find((message) => message.role === "user");
+    const branchTitleSource = lastUserMessage?.text || "New chat branch";
+    const branchId = Date.now();
+
+    cancelActiveGeneration();
+    clearSelectedAttachments();
+    navigateToView("chat");
+    setMessages(branchMessages);
+    setRecentChats((previous) => [
+      {
+        id: branchId,
+        title: `Branch: ${branchTitleSource.length > 34 ? `${branchTitleSource.slice(0, 34)}...` : branchTitleSource}`,
+        group: "Today",
+      },
+      ...previous,
+    ]);
+    setInput("");
+    setSelectedPlusOptions([]);
+    setIsGenerating(false);
+    setVoiceActive(false);
+    setMessageMoreMenuId(null);
+    setMessageMenuOpen(false);
+    setPlusMenuOpen(false);
+    setModelMenuOpen(false);
+    setIsConversationAtBottom(true);
+
+    requestAnimationFrame(() => scrollConversationToBottom("smooth"));
+  };
+
+  const handleRetryMessage = (assistantMessageId: number) => {
+    if (isGenerating) return;
+
+    const assistantIndex = messages.findIndex((message) => message.id === assistantMessageId);
+    if (assistantIndex < 0 || messages[assistantIndex].role !== "assistant") return;
+
+    let userIndex = assistantIndex - 1;
+    while (userIndex >= 0 && messages[userIndex].role !== "user") userIndex -= 1;
+    if (userIndex < 0) return;
+
+    const originalPrompt = messages[userIndex];
+    const history = messages.slice(0, userIndex);
+    setMessageMoreMenuId(null);
+    void handleSendMessage({ text: originalPrompt.text, history });
   };
 
   const handleMultiaction = () => {
@@ -2583,28 +3034,132 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       )}
 
       <style jsx global>{`
-        /* Theme-aware conversation edge fade, synchronized from the live app theme. */
+        /* A low-opacity edge fade that visually merges the conversation into the header. */
         .scessaai-conversation-fade {
-          height: 32px;
-          -webkit-backdrop-filter: blur(7px);
-          backdrop-filter: blur(7px);
-          transition: background 180ms ease;
+          height: 56px;
+          -webkit-backdrop-filter: blur(4px);
+          backdrop-filter: blur(4px);
+          transition: background 180ms ease, backdrop-filter 180ms ease;
         }
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-conversation-fade {
           background: linear-gradient(
             180deg,
-            rgba(255, 255, 255, 0.78) 0%,
-            rgba(255, 255, 255, 0.38) 52%,
+            rgba(255, 255, 255, 0.48) 0%,
+            rgba(255, 255, 255, 0.22) 54%,
             rgba(255, 255, 255, 0) 100%
           );
         }
         .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-conversation-fade {
           background: linear-gradient(
             180deg,
-            rgba(18, 18, 18, 0.84) 0%,
-            rgba(18, 18, 18, 0.43) 52%,
-            rgba(18, 18, 18, 0) 100%
+            rgba(9, 9, 11, 0.50) 0%,
+            rgba(9, 9, 11, 0.22) 54%,
+            rgba(9, 9, 11, 0) 100%
           );
+        }
+
+        /* Structured assistant answers stay inside the message column and wrap long tokens safely. */
+        .scessaai-answer-markdown {
+          min-width: 0;
+          max-width: 100%;
+          overflow-wrap: anywhere;
+          word-break: normal;
+        }
+        .scessaai-answer-markdown > :first-child { margin-top: 0; }
+        .scessaai-answer-markdown > :last-child { margin-bottom: 0; }
+        .scessaai-answer-diagram svg {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          height: auto;
+        }
+        .scessaai-answer-chart svg text { font-family: inherit; }
+
+        /* Message action rows line up with the same centered column as the composer. */
+        .scessaai-message-action-row {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          min-height: 30px;
+        }
+        .scessaai-message-action-button {
+          color: #737373;
+          background: transparent;
+          opacity: 0.84;
+        }
+        .scessaai-message-action-button:hover,
+        .scessaai-message-action-button:focus-visible {
+          opacity: 1;
+          outline: none;
+          background: rgba(0, 0, 0, 0.055);
+          border-color: rgba(0, 0, 0, 0.075);
+        }
+        .scessaai-message-action-button.is-active {
+          opacity: 1;
+          background: rgba(0, 0, 0, 0.075);
+          border-color: rgba(0, 0, 0, 0.11);
+        }
+        .scessaai-message-action-button:disabled {
+          opacity: 0.35;
+          cursor: not-allowed;
+        }
+        .scessaai-message-action-icon {
+          filter: brightness(0) saturate(100%);
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-action-button {
+          color: #a1a1aa;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-action-button:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-action-button:focus-visible,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-action-button.is-active {
+          background: rgba(255, 255, 255, 0.09);
+          border-color: rgba(255, 255, 255, 0.10);
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-action-icon {
+          filter: brightness(0) saturate(100%) invert(72%);
+        }
+        .scessaai-message-more-menu {
+          min-width: 224px;
+          padding: 8px;
+          border: 1px solid transparent;
+          border-radius: 18px;
+          box-shadow: 0 12px 36px rgba(0, 0, 0, 0.13);
+        }
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-message-more-menu {
+          background: #ffffff;
+          border-color: #e7e7e7;
+          color: #171717;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-more-menu {
+          background: #222226;
+          border-color: #4a4a53;
+          color: #e4e4e7;
+          box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+        }
+        .scessaai-message-more-item {
+          display: flex;
+          width: 100%;
+          min-height: 38px;
+          align-items: center;
+          gap: 10px;
+          border: 1px solid transparent;
+          border-radius: 999px;
+          padding: 0 11px;
+          text-align: left;
+          font-size: 12px;
+          transition: background 140ms ease, border-color 140ms ease;
+        }
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-message-more-item:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-message-more-item:focus-visible {
+          background: #f7f7f7;
+          border-color: #e9e9e9;
+          outline: none;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-more-item:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-more-item:focus-visible {
+          background: rgba(255, 255, 255, 0.075);
+          border-color: rgba(255, 255, 255, 0.10);
+          outline: none;
         }
 
         /* Only the original outer scalloped badge rotates. Web Animations API
@@ -3328,8 +3883,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             font-size: 12px !important;
           }
           .scessaai-chat-conversation-scroll {
-            padding-left: 12px !important;
-            padding-right: 12px !important;
+            padding-left: 8px !important;
+            padding-right: 8px !important;
           }
           .scessaai-chat-logo-hover {
             width: 54px !important;
@@ -4091,7 +4646,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 ref={conversationRef}
                 onScroll={handleConversationScroll}
                 onWheel={handleConversationWheel}
-                className="scessaai-chat-conversation-scroll absolute inset-0 overflow-y-auto overscroll-contain px-6 pr-7 [scrollbar-width:thin] [scrollbar-color:#b8b8b8_transparent] [&::-webkit-scrollbar]:w-[7px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b8b8b8] [&::-webkit-scrollbar-thumb]:hover:bg-[#888]"
+                className="scessaai-chat-conversation-scroll absolute inset-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain px-5 [scrollbar-width:thin] [scrollbar-color:#b8b8b8_transparent] [&::-webkit-scrollbar]:w-[7px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b8b8b8] [&::-webkit-scrollbar-thumb]:hover:bg-[#888]"
               >
                 {messages.length === 0 ? (
                   <div className="flex min-h-full items-center justify-center pb-[145px]">
@@ -4161,38 +4716,137 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                     </div>
                   </div>
                 ) : (
-                  <div className="mx-auto flex min-h-full w-full max-w-[820px] flex-col justify-end gap-3 pb-[158px] pt-3">
+                  <div
+                    className="mx-auto flex min-h-full w-full min-w-0 max-w-[820px] flex-col justify-end gap-2.5 pt-3"
+                    style={{
+                      paddingBottom: `${Math.max(
+                        164,
+                        128 + Math.max(0, composerTextHeight - 40) + (selectedAttachments.length ? 178 : 0) + 30,
+                      )}px`,
+                    }}
+                  >
                     {messages.map((message) => {
                       if (message.role === "user") {
                         return (
                           <div
                             key={message.id}
-                            className="flex w-full min-w-0 justify-end"
+                            className="flex w-full min-w-0 flex-col items-end gap-1"
                           >
                             <div
                               data-message-role="user"
-                              className="w-fit max-w-[min(82%,680px)] whitespace-pre-wrap break-words rounded-[24px] border px-4 py-3 text-[15px] leading-6 shadow-[0_2px_5px_rgba(0,0,0,0.045)]"
+                              className="min-w-0 w-fit max-w-[min(82%,680px)] whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-[24px] border px-4 py-3 text-[15px] leading-6 shadow-[0_2px_5px_rgba(0,0,0,0.045)]"
                               style={appearance === "dark"
                                 ? { backgroundColor: "#222226", borderColor: "#4a4a53", color: "#e4e4e7" }
                                 : { backgroundColor: "#ffffff", borderColor: "#e7e7e7", color: "#171717" }}
                             >
                               {renderMessageWithLinks(message.text, accentColor)}
                             </div>
+                            <div className="scessaai-message-action-row justify-end pr-1">
+                              <MessageActionButton
+                                src="/icons/copy.svg"
+                                label="Copy message"
+                                onClick={() => void handleCopyMessage(message.text)}
+                              />
+                              <MessageActionButton
+                                src="/icons/share-message.svg"
+                                label="Share message"
+                                onClick={() => void handleShareMessage(message.text)}
+                              />
+                              <MessageActionButton
+                                src="/icons/edit.svg"
+                                label="Edit message"
+                                onClick={() => handleEditMessage(message.id)}
+                              />
+                            </div>
                           </div>
                         );
                       }
+
+                      const feedback = messageFeedback[message.id] ?? null;
+                      const moreMenuOpen = messageMoreMenuId === message.id;
 
                       return (
                         <div
                           key={message.id}
                           data-message-role="assistant"
-                          className="flex w-full min-w-0 justify-start"
+                          className="flex w-full min-w-0 flex-col items-start gap-1"
                         >
                           <div
-                            className="w-full min-w-0 max-w-full whitespace-pre-wrap break-words px-0 py-0 text-[15px] leading-6"
+                            className="scessaai-ai-answer min-w-0 w-full max-w-full break-words px-0 py-0 [overflow-wrap:anywhere]"
                             style={{ color: appearance === "dark" ? "#f4f4f5" : "#171717" }}
                           >
-                            {renderMessageWithLinks(message.text, accentColor)}
+                            <AnswerMarkdown text={message.text} accentColor={accentColor} appearance={appearance} />
+                          </div>
+                          <div className="scessaai-message-action-row justify-start">
+                            <MessageActionButton
+                              src="/icons/copy.svg"
+                              label="Copy response"
+                              onClick={() => void handleCopyMessage(message.text)}
+                            />
+                            <MessageActionButton
+                              src="/icons/like.svg"
+                              label="Like response"
+                              active={feedback === "like"}
+                              onClick={() => handleMessageFeedback(message.id, "like")}
+                            />
+                            <MessageActionButton
+                              src="/icons/dislike.svg"
+                              label="Dislike response"
+                              active={feedback === "dislike"}
+                              onClick={() => handleMessageFeedback(message.id, "dislike")}
+                            />
+                            <MessageActionButton
+                              src="/icons/read.svg"
+                              label="Read response aloud"
+                              onClick={() => handleReadMessage(message.text)}
+                            />
+                            <MessageActionButton
+                              src="/icons/share-message.svg"
+                              label="Share response"
+                              onClick={() => void handleShareMessage(message.text)}
+                            />
+                            <div
+                              ref={moreMenuOpen ? messageMoreMenuRef : undefined}
+                              className="relative"
+                            >
+                              <MessageActionButton
+                                src="/icons/more.svg"
+                                label="More message actions"
+                                active={moreMenuOpen}
+                                onClick={() => setMessageMoreMenuId((current) => current === message.id ? null : message.id)}
+                              />
+                              {moreMenuOpen && (
+                                <div
+                                  role="menu"
+                                  aria-label="More message actions"
+                                  className="scessaai-message-more-menu absolute left-0 top-[calc(100%+7px)] z-[120]"
+                                >
+                                  <div className="px-3 pb-2 pt-1 text-[11px] leading-4 opacity-65">
+                                    {formatMessageDateTime(message.id)}
+                                  </div>
+                                  <div className="mb-1 border-t border-black/[0.08] dark:border-white/[0.10]" />
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="scessaai-message-more-item"
+                                    onClick={() => handleBranchMessage(message.id)}
+                                  >
+                                    <Image src="/icons/branch.svg" alt="" width={17} height={17} className="scessaai-message-action-icon h-[17px] w-[17px]" />
+                                    <span>Branch in new chat</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    disabled={isGenerating}
+                                    className="scessaai-message-more-item disabled:cursor-not-allowed disabled:opacity-40"
+                                    onClick={() => handleRetryMessage(message.id)}
+                                  >
+                                    <Image src="/icons/retry.svg" alt="" width={17} height={17} className="scessaai-message-action-icon h-[17px] w-[17px]" />
+                                    <span>Retry</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
@@ -4219,14 +4873,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               {/* Subtle fade at the top edge of the conversation */}
               <div
                 aria-hidden="true"
-                className="scessaai-conversation-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-8"
-                style={{
-                  background: appearance === "dark"
-                    ? "linear-gradient(180deg, rgba(9,9,11,0.96) 0%, rgba(9,9,11,0.62) 58%, rgba(9,9,11,0) 100%)"
-                    : "linear-gradient(180deg, rgba(255,255,255,0.86) 0%, rgba(255,255,255,0.42) 58%, rgba(255,255,255,0) 100%)",
-                  backdropFilter: appearance === "dark" ? "none" : "blur(7px)",
-                  WebkitBackdropFilter: appearance === "dark" ? "none" : "blur(7px)",
-                }}
+                className="scessaai-conversation-fade pointer-events-none absolute inset-x-0 top-0 z-10"
               />
 
               {/* ASKING BAR — original two-to-five-line behavior preserved */}
