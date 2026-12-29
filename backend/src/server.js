@@ -8,6 +8,7 @@ const helmet = require("helmet");
 const {
   initializeApp,
   applicationDefault,
+  cert,
   getApps,
 } = require("firebase-admin/app");
 
@@ -93,9 +94,51 @@ function getFirebaseApp() {
   }
 
   if (getApps().length === 0) {
+    let credential;
+
+    const serviceAccountJson = (
+      process.env.FIREBASE_SERVICE_ACCOUNT_JSON || ""
+    ).trim();
+
+    if (serviceAccountJson) {
+      let serviceAccount;
+
+      try {
+        serviceAccount = JSON.parse(serviceAccountJson);
+      } catch {
+        const error = new Error(
+          "FIREBASE_SERVICE_ACCOUNT_JSON must contain valid JSON."
+        );
+        error.code = "FIREBASE_SERVICE_ACCOUNT_INVALID";
+        throw error;
+      }
+
+      if (
+        !serviceAccount ||
+        typeof serviceAccount !== "object" ||
+        Array.isArray(serviceAccount) ||
+        serviceAccount.project_id !== projectId ||
+        typeof serviceAccount.client_email !== "string" ||
+        !serviceAccount.client_email.trim() ||
+        typeof serviceAccount.private_key !== "string" ||
+        !serviceAccount.private_key.includes("-----BEGIN PRIVATE KEY-----")
+      ) {
+        const error = new Error(
+          "Firebase service account credentials are invalid or belong to another project."
+        );
+        error.code = "FIREBASE_SERVICE_ACCOUNT_INVALID";
+        throw error;
+      }
+
+      credential = cert(serviceAccount);
+    } else {
+      credential = applicationDefault();
+    }
+
     initializeApp({
-      credential: applicationDefault(),
+      credential,
       projectId,
+      storageBucket: process.env.FIREBASE_STORAGE_BUCKET || undefined,
     });
   }
 
