@@ -2983,6 +2983,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       return false;
     }
 
+    setSidebarOpen(false);
     cancelActiveGeneration();
     navigateToView("chat");
     setMessages(chat.messages);
@@ -3065,6 +3066,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   };
 
   const openChatSearchSheet = () => {
+    setSidebarOpen(false);
     setChatHistoryOpen(false);
     setChatSearchQuery("");
     setChatSearchOpen(true);
@@ -3072,6 +3074,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   };
 
   const openChatHistorySheet = () => {
+    setSidebarOpen(false);
     setChatSearchOpen(false);
     setChatHistoryOpen(true);
   };
@@ -5031,6 +5034,257 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             max-width: 64px;
           }
         }
+
+        /* Mobile app shell: one top-left menu trigger, full-width chat, and a slide-in drawer. */
+        .scessaai-mobile-sidebar-trigger { display: none; }
+        @media (max-width: 767px) {
+          .scessaai-app-root {
+            width: 100vw !important;
+            max-width: 100vw !important;
+            height: 100dvh !important;
+            min-height: 100dvh !important;
+            max-height: 100dvh !important;
+            overflow: hidden !important;
+            overscroll-behavior: none !important;
+          }
+
+          /* The desktop rail is removed from the mobile layout completely. */
+          .scessaai-chat-sidebar {
+            position: fixed !important;
+            inset: 0 auto 0 0 !important;
+            width: min(328px, calc(100vw - 52px)) !important;
+            min-width: min(328px, calc(100vw - 52px)) !important;
+            max-width: min(328px, calc(100vw - 52px)) !important;
+            height: 100dvh !important;
+            min-height: 100dvh !important;
+            max-height: 100dvh !important;
+            flex: 0 0 auto !important;
+            z-index: 90 !important;
+            overflow: visible !important;
+            border: 0 !important;
+            border-radius: 0 22px 22px 0 !important;
+            box-shadow: none;
+            transform: translate3d(-105%, 0, 0);
+            pointer-events: none;
+            transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease;
+            will-change: transform;
+            -webkit-backface-visibility: hidden;
+            backface-visibility: hidden;
+          }
+          .scessaai-chat-sidebar[data-sidebar-open="true"] {
+            transform: translate3d(0, 0, 0);
+            pointer-events: auto;
+            box-shadow: 18px 0 48px rgba(0, 0, 0, 0.20);
+          }
+          .scessaai-chat-sidebar > .scessaai-sidebar-icon-motion:not(.scessaai-sidebar-expanded) {
+            display: none !important;
+          }
+          .scessaai-chat-sidebar .scessaai-sidebar-expanded {
+            position: absolute !important;
+            inset: 0 !important;
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+            height: 100% !important;
+            min-height: 100% !important;
+            max-height: 100% !important;
+            left: 0 !important;
+            right: 0 !important;
+            top: 0 !important;
+            bottom: 0 !important;
+            z-index: 1 !important;
+            overflow: hidden !important;
+            border-radius: 0 22px 22px 0 !important;
+          }
+          .scessaai-chat-sidebar .scessaai-profile-anchor {
+            left: 16px !important;
+            bottom: max(16px, env(safe-area-inset-bottom)) !important;
+          }
+          .scessaai-mobile-sidebar-backdrop {
+            display: block !important;
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: 80 !important;
+            width: 100vw !important;
+            height: 100dvh !important;
+            border: 0 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            background: rgba(0, 0, 0, 0.38) !important;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+          }
+
+          /* The only persistent header button on mobile is the sidebar toggle. */
+          .scessaai-chat-header {
+            height: calc(54px + env(safe-area-inset-top)) !important;
+            padding-top: env(safe-area-inset-top) !important;
+            padding-left: 12px !important;
+            padding-right: 12px !important;
+            gap: 8px !important;
+            z-index: 35 !important;
+          }
+          .scessaai-chat-header > div:first-child {
+            display: flex !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            flex: 1 1 auto !important;
+            gap: 8px !important;
+            padding-left: 50px !important;
+          }
+          .scessaai-mobile-sidebar-trigger {
+            display: inline-flex !important;
+            position: fixed !important;
+            top: max(10px, env(safe-area-inset-top)) !important;
+            left: 12px !important;
+            z-index: 45 !important;
+            width: 42px !important;
+            height: 42px !important;
+            align-items: center !important;
+            justify-content: center !important;
+            border: 1px solid transparent !important;
+            border-radius: 13px !important;
+            -webkit-tap-highlight-color: transparent;
+          }
+          .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-mobile-sidebar-trigger {
+            color: #171717 !important;
+            background: #ffffff !important;
+            border-color: #e8e8e8 !important;
+          }
+          .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-mobile-sidebar-trigger {
+            color: #f4f4f5 !important;
+            background: #17171b !important;
+            border-color: rgba(255,255,255,0.12) !important;
+          }
+          .scessaai-chat-header-actions {
+            display: none !important;
+          }
+
+          /* Remove the desktop sidebar width from the conversation and composer. */
+          .scessaai-chat-conversation-scroll {
+            width: 100% !important;
+            max-width: 100% !important;
+            padding-left: 14px !important;
+            padding-right: 14px !important;
+            padding-top: calc(58px + env(safe-area-inset-top)) !important;
+          }
+          .scessaai-assistant-message-row {
+            padding-left: 4px !important;
+            padding-right: 4px !important;
+          }
+          .scessaai-generation-indicator {
+            padding-left: 4px !important;
+          }
+          .scessaai-chat-composer-dock {
+            left: 0 !important;
+            right: 0 !important;
+            width: 100% !important;
+            padding-left: 12px !important;
+            padding-right: 12px !important;
+            padding-bottom: max(12px, env(safe-area-inset-bottom)) !important;
+          }
+          .scessaai-chat-composer-dock > div {
+            width: 100% !important;
+            max-width: none !important;
+            min-width: 0 !important;
+          }
+          .scessaai-chat-composer {
+            width: 100% !important;
+            max-width: none !important;
+            border-radius: 25px !important;
+          }
+          .scessaai-chat-composer-input-area {
+            padding-left: 15px !important;
+            padding-right: 15px !important;
+            padding-top: 13px !important;
+          }
+          .scessaai-chat-composer-controls {
+            display: flex !important;
+            width: 100% !important;
+            min-width: 0 !important;
+            flex-wrap: nowrap !important;
+            gap: 5px !important;
+            padding-left: 9px !important;
+            padding-right: 9px !important;
+            padding-bottom: 10px !important;
+          }
+          .scessaai-chat-composer-left {
+            min-width: 0 !important;
+            flex: 1 1 auto !important;
+            gap: 4px !important;
+          }
+          .scessaai-chat-composer-tools {
+            min-width: 0 !important;
+            flex: 0 0 auto !important;
+            gap: 3px !important;
+          }
+          .scessaai-chat-model-trigger {
+            max-width: 112px !important;
+            min-width: 0 !important;
+            height: 36px !important;
+            gap: 5px !important;
+            padding-left: 8px !important;
+            padding-right: 8px !important;
+            font-size: 11px !important;
+          }
+          .scessaai-chat-model-trigger span {
+            min-width: 0 !important;
+            max-width: 68px !important;
+          }
+          .scessaai-chat-dictate {
+            width: 34px !important;
+            height: 34px !important;
+            flex: 0 0 34px !important;
+          }
+          .scessaai-chat-composer .scessa-multiaction-button {
+            width: 36px !important;
+            height: 36px !important;
+            min-width: 36px !important;
+            flex: 0 0 36px !important;
+          }
+          .scessaai-chat-composer textarea {
+            width: 100% !important;
+            max-width: 100% !important;
+            font-size: 16px !important;
+            line-height: 22px !important;
+          }
+          .scessaai-chat-greeting {
+            max-width: 100% !important;
+            padding-left: 8px !important;
+            padding-right: 8px !important;
+            font-size: clamp(25px, 7vw, 34px) !important;
+            text-align: center !important;
+            overflow-wrap: anywhere !important;
+          }
+          .scessaai-chat-popover[role="dialog"] {
+            width: min(360px, calc(100vw - 24px)) !important;
+            max-width: calc(100vw - 24px) !important;
+          }
+          .scessaai-chat-popover[aria-label="Composer options"] {
+            width: min(280px, calc(100vw - 24px)) !important;
+            max-width: calc(100vw - 24px) !important;
+          }
+        }
+        @media (max-width: 380px) {
+          .scessaai-chat-composer-dock {
+            padding-left: 8px !important;
+            padding-right: 8px !important;
+          }
+          .scessaai-chat-composer-controls {
+            gap: 2px !important;
+            padding-left: 7px !important;
+            padding-right: 7px !important;
+          }
+          .scessaai-chat-model-trigger {
+            max-width: 96px !important;
+            padding-left: 6px !important;
+            padding-right: 6px !important;
+          }
+          .scessaai-chat-model-trigger span {
+            max-width: 56px !important;
+          }
+        }
       `}</style>
 
       <div className="flex h-full w-full overflow-hidden">
@@ -5152,6 +5406,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                     key={item.label}
                     type="button"
                     onClick={() => {
+                      setSidebarOpen(false);
                       if (item.action === "new-chat") {
                         setActiveView("chat");
                         handleNewChat();
@@ -5605,6 +5860,26 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             onClick={() => setSidebarOpen(false)}
           />
         )}
+
+        <button
+          type="button"
+          aria-label="Open navigation sidebar"
+          aria-expanded={sidebarOpen}
+          onClick={() => {
+            setProfileMenuOpen(false);
+            setSidebarOpen(true);
+          }}
+          className="scessaai-mobile-sidebar-trigger"
+        >
+          <Image
+            src="/icons/sidebar.svg"
+            alt=""
+            width={20}
+            height={20}
+            className="scessaai-sidebar-icon h-5 w-5"
+            unoptimized
+          />
+        </button>
 
         {/* MAIN */}
 
