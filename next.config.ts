@@ -7,8 +7,11 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/__/auth/:path*",
-        destination:
-          "https://scessaai.firebaseapp.com/__/auth/:path*",
+        destination: "https://scessaai.firebaseapp.com/__/auth/:path*",
+      },
+      {
+        source: "/backend-proxy/:path*",
+        destination: "https://scessaai-backend.vercel.app/:path*",
       },
     ];
   },

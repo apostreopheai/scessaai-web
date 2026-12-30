@@ -9,9 +9,9 @@ import {
   GoogleAuthProvider,
   getAuth,
   getIdToken,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithCustomToken,
-  signInWithPopup,
   signInWithRedirect,
   setPersistence,
   signOut,
@@ -67,7 +67,7 @@ function hasRecentTurnstileVerification(): boolean {
   );
 }
 
-function applySavedScessaAITheme(): void {
+function applySavedScessaTheme(): void {
   if (typeof document === "undefined") return;
   let preference: unknown = null;
   try {
@@ -192,10 +192,10 @@ async function resetLocalScessaAccountSessions(): Promise<void> {
       }
     }
   } catch (error) {
-    console.warn("Could not read every saved ScessaAI account session:", error);
+    console.warn("Could not read every saved Scessa account session:", error);
   }
 
-  // Include all ScessaAI Firebase apps already initialized in this page.
+  // Include all Scessa Firebase apps already initialized in this page.
   for (const firebaseApp of getApps()) {
     if (isScessaAccountAppName(firebaseApp.name)) appNames.add(firebaseApp.name);
   }
@@ -206,10 +206,10 @@ async function resetLocalScessaAccountSessions(): Promise<void> {
   const failedSignOuts = signOutResults.filter((result) => result.status === "rejected");
   if (failedSignOuts.length > 0) {
     console.error(
-      `Could not sign out ${failedSignOuts.length} ScessaAI Auth session(s).`,
+      `Could not sign out ${failedSignOuts.length} Scessa Auth session(s).`,
       failedSignOuts,
     );
-    throw new Error("Could not clear every saved ScessaAI login session. Check the browser console and retry.");
+    throw new Error("Could not clear every saved Scessa login session. Check the browser console and retry.");
   }
 
   for (const storageKey of ACCOUNT_SESSION_STORAGE_KEYS) {
@@ -267,7 +267,7 @@ async function preloadLoaderLogo(): Promise<void> {
 }
 
 function LogoLoader({
-  label = "Loading ScessaAI",
+  label = "Loading Scessa",
   fading = false,
 }: {
   label?: string;
@@ -319,6 +319,28 @@ function SpaceScene() {
   );
 }
 
+function LoginButtonSpinner() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-[17px] w-[17px] animate-spin"
+      fill="none"
+      aria-hidden="true"
+    >
+      <g stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+        <path d="M12 2.7v3" opacity="1" />
+        <path d="M18.58 5.42l-2.12 2.12" opacity=".88" />
+        <path d="M21.3 12h-3" opacity=".76" />
+        <path d="m18.58 18.58-2.12-2.12" opacity=".64" />
+        <path d="M12 21.3v-3" opacity=".52" />
+        <path d="m5.42 18.58 2.12-2.12" opacity=".4" />
+        <path d="M2.7 12h3" opacity=".28" />
+        <path d="m5.42 5.42 2.12 2.12" opacity=".16" />
+      </g>
+    </svg>
+  );
+}
+
 function LoginProviderIcon({ provider }: { provider: "Google" | "GitHub" | "X" | "Email" }) {
   if (provider === "Google") {
     return (
@@ -357,9 +379,6 @@ function LoginProviderIcon({ provider }: { provider: "Google" | "GitHub" | "X" |
 
 export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
   const [stage, setStage] = useState<Stage>("checking");
-  const [appTheme, setAppTheme] = useState<"Dark" | "Light">("Light");
-  const darkTheme = appTheme === "Dark";
-  const logoSrc = darkTheme ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg";
   const [authInstance, setAuthInstance] = useState<Auth | null>(null);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [account, setAccount] = useState<AccountPayload | null>(null);
@@ -380,31 +399,16 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
   const [cloudflareError, setCloudflareError] = useState("");
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [workspaceLoaderFading, setWorkspaceLoaderFading] = useState(false);
-  const [loaderLabel, setLoaderLabel] = useState("Loading ScessaAI");
+  const [loaderLabel, setLoaderLabel] = useState("Loading Scessa");
   const [turnstileLoaded, setTurnstileLoaded] = useState(false);
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
   const flowRunRef = useRef(0);
   const authAppNameRef = useRef(DEFAULT_AUTH_APP_NAME);
   const workspaceRevealTimerRef = useRef<number | null>(null);
-  const skipWorkspaceLoaderOnSettingsReturnRef = useRef(false);
 
   useLayoutEffect(() => {
-    applySavedScessaAITheme();
-    const syncTheme = () => {
-      setAppTheme(
-        document.documentElement.getAttribute("data-scessaai-app-theme") === "Dark"
-          ? "Dark"
-          : "Light",
-      );
-    };
-    syncTheme();
-    const observer = new MutationObserver(syncTheme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-scessaai-app-theme"],
-    });
-    return () => observer.disconnect();
+    applySavedScessaTheme();
   }, []);
 
   // Keep each onboarding screen on its own first-party URL path. The paths all
@@ -461,19 +465,15 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
       }
       setCurrentUser(user);
       setAuthInstance(instance);
-      const skipWorkspaceLoader = skipWorkspaceLoaderOnSettingsReturnRef.current;
-      skipWorkspaceLoaderOnSettingsReturnRef.current = false;
-      setWorkspaceReady(skipWorkspaceLoader);
+      setWorkspaceReady(false);
       setWorkspaceLoaderFading(false);
       if (workspaceRevealTimerRef.current !== null) {
         window.clearTimeout(workspaceRevealTimerRef.current);
         workspaceRevealTimerRef.current = null;
       }
       setFlowError("");
-      if (!skipWorkspaceLoader) {
-        setLoaderLabel("Preparing your ScessaAI workspace");
-        setFlowStage("loader");
-      }
+      setLoaderLabel("Preparing your Scessa workspace");
+      setFlowStage("loader");
 
       try {
         let token = await getIdToken(user);
@@ -491,7 +491,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         if (bootstrapResponse.status !== 404) {
           const bootstrapPayload = await readJson<{ success?: boolean }>(bootstrapResponse);
           if (!bootstrapPayload.success) {
-            throw new Error("Could not prepare your ScessaAI database account.");
+            throw new Error("Could not prepare your Scessa database account.");
           }
         }
 
@@ -517,7 +517,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
         if (flowId !== flowRunRef.current) return;
         if (!accountPayload.success || !accountPayload.account) {
-          throw new Error("Your ScessaAI account profile could not be loaded.");
+          throw new Error("Your Scessa account profile could not be loaded.");
         }
         const nextAccount = accountPayload.account;
         const nextSettings = settingsPayload.settings || {};
@@ -545,11 +545,11 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         setFlowStage("chat");
       } catch (error) {
         if (flowId !== flowRunRef.current) return;
-        console.error("ScessaAI startup data load failed:", error);
+        console.error("Scessa startup data load failed:", error);
         setFlowError(
           error instanceof Error
             ? error.message
-            : "Could not load your ScessaAI account. Check your connection and retry.",
+            : "Could not load your Scessa account. Check your connection and retry.",
         );
         setFlowStage("error");
       }
@@ -575,12 +575,20 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
       setAccount(null);
       setUserSettings({});
       setWorkspaceReady(false);
+      setWorkspaceLoaderFading(false);
       setLoginError("");
+      setBusyProvider("");
+      setEmailBusy(false);
       setLoginMode("providers");
       setEmail("");
       setOtp("");
       setFlowError("");
-      setFlowStage("login");
+      setLoaderLabel("Signing out of Scessa");
+      setFlowStage("loader");
+      void Promise.all([
+        preloadLoaderLogo(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 520)),
+      ]).then(() => setFlowStage("login"));
     };
 
     window.addEventListener("scessaai:logout", handleAppLogout);
@@ -591,18 +599,6 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
     let cancelled = false;
     const initializeSession = async () => {
       try {
-        // Returning from Settings to Chat should restore the workspace without
-        // replaying the branded opening loader. The short TTL prevents a stale
-        // marker from affecting a later, unrelated app launch.
-        try {
-          const returnedAt = Number(sessionStorage.getItem("scessaai-return-from-settings-at") || 0);
-          sessionStorage.removeItem("scessaai-return-from-settings-at");
-          skipWorkspaceLoaderOnSettingsReturnRef.current =
-            Number.isFinite(returnedAt) && returnedAt > 0 && Date.now() - returnedAt < 15_000;
-        } catch {
-          skipWorkspaceLoaderOnSettingsReturnRef.current = false;
-        }
-
         // One-time local development cleanup requested for this browser.
         // It is explicit and cannot run in production or on an ordinary visit.
         const resetRequested =
@@ -647,7 +643,8 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           if (pendingAppName.startsWith("scessa-account-")) {
             const pendingAuth = getAuthForAppName(pendingAppName);
             await setPersistence(pendingAuth, browserLocalPersistence);
-            const pendingUser = await waitForInitialAuthUser(pendingAuth);
+            const pendingRedirectResult = await getRedirectResult(pendingAuth);
+            const pendingUser = pendingRedirectResult?.user ?? await waitForInitialAuthUser(pendingAuth);
             if (cancelled) return;
             if (pendingUser) {
               setAuthInstance(pendingAuth);
@@ -709,7 +706,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
               ? new Set(saved.filter((entry) => entry && typeof entry.uid === "string").map((entry) => entry.uid)).size
               : 0;
             if (savedCount >= 2) {
-              setFlowError("ScessaAI supports up to two signed-in accounts on this device. Remove an account before adding another.");
+              setFlowError("Scessa supports up to two signed-in accounts on this device. Remove an account before adding another.");
               setFlowStage("error");
               return;
             }
@@ -720,7 +717,8 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           const secondaryAuth = getAuthForAppName(pendingAppName);
           authAppNameRef.current = pendingAppName;
           await setPersistence(secondaryAuth, browserLocalPersistence);
-          const secondaryUser = await waitForInitialAuthUser(secondaryAuth);
+          const secondaryRedirectResult = await getRedirectResult(secondaryAuth);
+          const secondaryUser = secondaryRedirectResult?.user ?? await waitForInitialAuthUser(secondaryAuth);
           if (cancelled) return;
           setAuthInstance(secondaryAuth);
 
@@ -746,7 +744,8 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         let selectedAuth = getAuthForAppName(savedAppName);
         authAppNameRef.current = savedAppName;
         await setPersistence(selectedAuth, browserLocalPersistence);
-        let initialUser = await waitForInitialAuthUser(selectedAuth);
+        const redirectResult = await getRedirectResult(selectedAuth);
+        let initialUser = redirectResult?.user ?? await waitForInitialAuthUser(selectedAuth);
         if (cancelled) return;
 
         // If the last-selected account was signed out or an old session pointer
@@ -786,7 +785,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
               }
             }
           } catch (error) {
-            console.warn("Could not restore another saved ScessaAI account session:", error);
+            console.warn("Could not restore another saved Scessa account session:", error);
           }
         }
 
@@ -806,8 +805,8 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         }
       } catch (error) {
         if (cancelled) return;
-        console.error("ScessaAI authentication session initialization failed:", error);
-        setFlowError("ScessaAI could not restore your login session. Please retry.");
+        console.error("Scessa authentication session initialization failed:", error);
+        setFlowError("Scessa could not restore your login session. Please retry.");
         setFlowStage("error");
       }
     };
@@ -945,27 +944,18 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           : providerName === "GitHub"
             ? new GithubAuthProvider()
             : new TwitterAuthProvider();
-      try {
-        const credential = await signInWithPopup(authInstance, provider);
-        await completeSignIn(credential.user);
-      } catch (error) {
-        const code =
-          error && typeof error === "object" && "code" in error
-            ? String(error.code)
-            : "";
-        if (code === "auth/popup-blocked") {
-          await signInWithRedirect(authInstance, provider);
-          return;
-        }
-        if (code === "auth/popup-closed-by-user") {
-          throw new Error(`${providerName} sign-in was cancelled.`);
-        }
-        throw error;
-      }
+
+      // Always leave Scessa and open the provider's own full-page sign-in page.
+      // The result is recovered with getRedirectResult() when Scessa loads again.
+      await signInWithRedirect(authInstance, provider);
+      // Keep the pressed button's spinner active while the browser navigates.
     } catch (error) {
-      setLoginError(error instanceof Error ? error.message : `${providerName} sign-in failed. Please try again.`);
-    } finally {
       setBusyProvider("");
+      setLoginError(
+        error instanceof Error
+          ? error.message
+          : `${providerName} sign-in failed. Please try again.`,
+      );
     }
   };
 
@@ -1138,12 +1128,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
   }, []);
 
   if (stage === "checking") {
-    return (
-      <div
-        className={`fixed inset-0 z-[500] ${darkTheme ? "bg-[#09090b]" : "bg-[#fafafa]"}`}
-        aria-label="Checking ScessaAI session"
-      />
-    );
+    return <div className="fixed inset-0 z-[500] bg-[#fafafa]" aria-label="Checking Scessa session" />;
   }
 
   if (stage === "loader" || stage === "chat") {
@@ -1171,7 +1156,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         </div>
         {showLoader && (
           <LogoLoader
-            label={stage === "loader" ? loaderLabel : "Loading ScessaAI"}
+            label={stage === "loader" ? loaderLabel : "Loading Scessa"}
             fading={stage === "chat" && workspaceLoaderFading}
           />
         )}
@@ -1181,20 +1166,12 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
   if (stage === "error") {
     return (
-      <div className={`fixed inset-0 z-[500] flex items-center justify-center px-6 ${darkTheme ? "bg-[#09090b] text-white" : "bg-[#fafafa] text-neutral-900"}`}>
+      <div className="fixed inset-0 z-[500] flex items-center justify-center bg-[#fafafa] px-6 text-neutral-900">
         <div className="w-full max-w-[420px] text-center">
-          <Image
-            src={logoSrc}
-            alt="ScessaAI"
-            width={58}
-            height={58}
-            className="mx-auto"
-            unoptimized
-            draggable={false}
-          />
-          <h1 className="mt-6 text-[23px] font-semibold tracking-tight">Unable to open ScessaAI</h1>
-          <p className={`mt-3 text-sm leading-6 ${darkTheme ? "text-neutral-400" : "text-neutral-500"}`}>{flowError}</p>
-          <button type="button" onClick={retryStartup} className={`mt-7 h-11 rounded-full px-7 text-sm font-medium transition ${darkTheme ? "bg-[#29292d] text-white hover:bg-[#38383d]" : "bg-black text-white hover:bg-neutral-800"}`}>Retry</button>
+          <Image src="/icons/scessa-logo-black.svg" alt="Scessa" width={58} height={58} className="mx-auto" unoptimized />
+          <h1 className="mt-6 text-[23px] font-semibold tracking-tight">Unable to open Scessa</h1>
+          <p className="mt-3 text-sm leading-6 text-neutral-500">{flowError}</p>
+          <button type="button" onClick={retryStartup} className="mt-7 h-11 rounded-full bg-black px-7 text-sm font-medium text-white transition hover:bg-neutral-800">Retry</button>
         </div>
       </div>
     );
@@ -1202,12 +1179,12 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
   if (stage === "cloudflare") {
     return (
-      <main className={`fixed inset-0 z-[500] flex min-h-[100dvh] flex-col overflow-y-auto px-6 ${darkTheme ? "bg-[#09090b] text-white" : "bg-[#fafafa] text-neutral-900"}`}>
-        {/* Top-left ScessaAI wordmark */}
+      <main className="fixed inset-0 z-[500] flex min-h-[100dvh] flex-col overflow-y-auto bg-[#fafafa] px-6 text-neutral-900">
+        {/* Top-left Scessa wordmark */}
         <header className="flex w-full shrink-0 items-center py-6 md:px-5 md:py-7">
-          <a href="/" aria-label="ScessaAI home" className="inline-flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-4">
+          <a href="/" aria-label="Scessa home" className="inline-flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-4">
             <Image
-              src={logoSrc}
+              src="/icons/scessa-logo-black.svg"
               alt=""
               width={34}
               height={34}
@@ -1215,18 +1192,18 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
               unoptimized
               draggable={false}
             />
-            <span className={`text-[19px] font-semibold tracking-[-0.045em] ${darkTheme ? "text-white" : "text-neutral-900"}`}>
-              ScessaAI
+            <span className="text-[19px] font-semibold tracking-[-0.045em] text-neutral-900">
+              Scessa
             </span>
           </a>
         </header>
 
         {/* Verification remains centered in the available page space */}
         <section className="flex flex-1 items-center justify-center py-8">
-          <div className={`w-full max-w-[430px] rounded-[28px] border px-7 py-9 text-center shadow-[0_24px_80px_rgba(0,0,0,.06)] sm:px-9 sm:py-10 ${darkTheme ? "border-[#303036] bg-[#18181b] text-white" : "border-neutral-200 bg-white text-neutral-900"}`}>
+          <div className="w-full max-w-[430px] rounded-[28px] border border-neutral-200 bg-white px-7 py-9 text-center shadow-[0_24px_80px_rgba(0,0,0,.06)] sm:px-9 sm:py-10">
             <Image
-              src={logoSrc}
-              alt="ScessaAI verification"
+              src="/icons/scessa-logo-black.svg"
+              alt="Scessa verification"
               width={62}
               height={62}
               className="mx-auto"
@@ -1236,18 +1213,18 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
             <h1 className="mt-5 text-[23px] font-semibold tracking-tight">
               Verify your browser
             </h1>
-            <p className={`mx-auto mt-2 max-w-[320px] text-sm leading-6 ${darkTheme ? "text-neutral-400" : "text-neutral-500"}`}>
-              Complete Cloudflare verification to continue to ScessaAI.
+            <p className="mx-auto mt-2 max-w-[320px] text-sm leading-6 text-neutral-500">
+              Complete Cloudflare verification to continue to Scessa.
             </p>
             {!TURNSTILE_SITE_KEY ? (
-              <p className={`mt-6 rounded-2xl px-4 py-3 text-left text-xs leading-5 ${darkTheme ? "bg-amber-950/40 text-amber-200" : "bg-amber-50 text-amber-800"}`}>
+              <p className="mt-6 rounded-2xl bg-amber-50 px-4 py-3 text-left text-xs leading-5 text-amber-800">
                 Cloudflare Turnstile is not configured. Add the site key and secret key to the environment before enabling sign-in.
               </p>
             ) : (
               <div className="mt-7 flex min-h-[66px] justify-center" ref={turnstileContainerRef} />
             )}
             {cloudflareBusy && (
-              <p className={`mt-3 text-xs ${darkTheme ? "text-neutral-400" : "text-neutral-500"}`}>Verifying…</p>
+              <p className="mt-3 text-xs text-neutral-500">Verifying…</p>
             )}
             {cloudflareError && (
               <div className="mt-4">
@@ -1257,7 +1234,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
                 <button
                   type="button"
                   onClick={() => window.location.reload()}
-                  className={`mt-3 rounded-full border px-4 py-2 text-[12px] font-medium transition ${darkTheme ? "border-[#3f3f46] text-neutral-200 hover:bg-[#27272a]" : "border-neutral-200 text-neutral-700 hover:bg-neutral-50"}`}
+                  className="mt-3 rounded-full border border-neutral-200 px-4 py-2 text-[12px] font-medium text-neutral-700 transition hover:bg-neutral-50"
                 >
                   Reload verification
                 </button>
@@ -1270,24 +1247,24 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         <footer className="w-full shrink-0 pb-6 pt-3 md:pb-7">
           <div className="mx-auto flex w-full max-w-[420px] flex-col items-center">
             <Image
-              src={logoSrc}
-              alt="ScessaAI"
+              src="/icons/scessa-logo-black.svg"
+              alt="Scessa"
               width={30}
               height={30}
               className="h-[30px] w-[30px] object-contain opacity-75"
               unoptimized
               draggable={false}
             />
-            <nav aria-label="Legal links" className={`mt-3 flex w-full items-center justify-between px-1 text-[11px] font-medium ${darkTheme ? "text-neutral-400" : "text-neutral-500"}`}>
+            <nav aria-label="Legal links" className="mt-3 flex w-full items-center justify-between px-1 text-[11px] font-medium text-neutral-500">
               <a
                 href="/privacy-policy"
-                className={`rounded-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 ${darkTheme ? "hover:text-white" : "hover:text-neutral-900"}`}
+                className="rounded-sm transition hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
               >
                 Privacy Policy
               </a>
               <a
                 href="/terms-of-service"
-                className={`rounded-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 ${darkTheme ? "hover:text-white" : "hover:text-neutral-900"}`}
+                className="rounded-sm transition hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
               >
                 Terms of Service
               </a>
@@ -1300,19 +1277,19 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
   if (stage === "login") {
     return (
-      <main className={`scessaai-login-page fixed inset-0 z-[500] flex min-h-[100dvh] flex-col overflow-y-auto md:flex-row md:overflow-hidden ${darkTheme ? "bg-[#09090b] text-white" : "bg-white text-neutral-950"}`}>
+      <main className="scessaai-login-page fixed inset-0 z-[500] flex min-h-[100dvh] flex-col overflow-y-auto bg-white text-neutral-950 md:flex-row md:overflow-hidden">
         <div className="relative h-[23dvh] min-h-[150px] w-full shrink-0 overflow-hidden md:hidden">
           <SpaceScene />
         </div>
-        <section className={`scessaai-login-panel relative z-10 flex min-h-0 w-full flex-1 shrink-0 flex-col justify-center overflow-y-auto rounded-r-[28px] px-7 py-8 md:w-[440px] md:flex-none md:rounded-r-[30px] md:px-10 md:py-9 lg:w-[470px] xl:w-[500px] ${darkTheme ? "border-r border-[#29292f] bg-[#18181b] text-white shadow-[8px_0_26px_rgba(0,0,0,0.28)]" : "bg-[#f3f3f3] text-neutral-950 shadow-[8px_0_26px_rgba(0,0,0,0.035)]"}`}>
+        <section className="scessaai-login-panel relative z-10 flex min-h-0 w-full flex-1 shrink-0 flex-col justify-center overflow-y-auto rounded-[28px] bg-[#f3f3f3] px-7 py-8 shadow-[8px_0_26px_rgba(0,0,0,0.035)] md:w-[440px] md:flex-none md:rounded-[30px] md:px-10 md:py-9 lg:w-[470px] xl:w-[500px]">
           <div className="mx-auto w-full max-w-[360px]">
             <div className="mb-10 flex items-center gap-3">
-              <Image src={logoSrc} alt="ScessaAI logo" width={42} height={42} className="h-[42px] w-[42px]" unoptimized draggable={false} />
-              <span className="text-[21px] font-semibold tracking-[-0.04em]">ScessaAI</span>
+              <Image src="/icons/scessa-logo-black.svg" alt="Scessa logo" width={42} height={42} className="h-[42px] w-[42px]" style={{ filter: "brightness(0) saturate(100%)", opacity: 1 }} unoptimized draggable={false} />
+              <span className="text-[21px] font-semibold tracking-[-0.04em]">Scessa</span>
             </div>
             <div className="mb-8">
-              <h1 className="text-[30px] font-semibold tracking-[-0.045em]">Welcome to ScessaAI</h1>
-              <p className={`mt-2 text-[14px] leading-6 ${darkTheme ? "text-neutral-300" : "text-neutral-500"}`}>Sign in or create your account to continue.</p>
+              <h1 className="text-[30px] font-semibold tracking-[-0.045em]">Welcome to Scessa</h1>
+              <p className="mt-2 text-[14px] leading-6 text-neutral-500">Sign in or create your account to continue.</p>
             </div>
 
             {loginMode === "providers" && (
@@ -1323,42 +1300,43 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
                     type="button"
                     onClick={() => void handleProviderSignIn(providerName)}
                     disabled={Boolean(busyProvider)}
-                    className={`relative flex h-[50px] w-full items-center justify-center rounded-full border text-[14px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${darkTheme ? "border-[#414149] bg-[#242428] text-white hover:bg-[#303036]" : "border-neutral-200 bg-white text-neutral-800 hover:bg-neutral-50"}`}
+                    className="relative flex h-[50px] w-full items-center justify-center rounded-full border border-neutral-200 bg-white text-[14px] font-medium text-neutral-800 transition hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60"
+                    style={{ backgroundColor: "#ffffff", borderColor: "#e5e5e5", color: "#171717" }}
                   >
                     <span className="absolute left-5 flex h-5 w-5 items-center justify-center">
-                      <LoginProviderIcon provider={providerName} />
+                      {busyProvider === providerName ? <LoginButtonSpinner /> : <LoginProviderIcon provider={providerName} />}
                     </span>
-                    <span>{busyProvider === providerName ? "Connecting…" : `Continue with ${providerName}`}</span>
+                    <span>{busyProvider === providerName ? `Opening ${providerName}…` : `Continue with ${providerName}`}</span>
                   </button>
                 ))}
                 <div className="flex items-center gap-3 py-2">
-                  <span className={`h-px flex-1 ${darkTheme ? "bg-[#3f3f46]" : "bg-neutral-200"}`} /><span className="text-[11px] font-semibold tracking-[.16em] text-neutral-400">OR</span><span className={`h-px flex-1 ${darkTheme ? "bg-[#3f3f46]" : "bg-neutral-200"}`} />
+                  <span className="h-px flex-1 bg-neutral-200" /><span className="text-[11px] font-semibold tracking-[.16em] text-neutral-400">OR</span><span className="h-px flex-1 bg-neutral-200" />
                 </div>
-                <button type="button" onClick={() => { setLoginError(""); setLoginMode("email"); }} className={`relative flex h-[50px] w-full items-center justify-center rounded-full border text-[14px] font-medium transition ${darkTheme ? "border-[#414149] bg-[#242428] text-white hover:bg-[#303036]" : "border-neutral-200 bg-white text-neutral-800 hover:bg-neutral-50"}`}><span className="absolute left-5 flex h-5 w-5 items-center justify-center"><LoginProviderIcon provider="Email" /></span><span>Continue with Email</span></button>
+                <button type="button" onClick={() => { setLoginError(""); setLoginMode("email"); }} className="relative flex h-[50px] w-full items-center justify-center rounded-full border border-neutral-200 bg-white text-[14px] font-medium text-neutral-800 transition hover:bg-neutral-50" style={{ backgroundColor: "#ffffff", borderColor: "#e5e5e5", color: "#171717" }}><span className="absolute left-5 flex h-5 w-5 items-center justify-center"><LoginProviderIcon provider="Email" /></span><span>Continue with Email</span></button>
               </div>
             )}
 
             {loginMode === "email" && (
               <form onSubmit={sendEmailCode} className="space-y-4">
-                <label className={`block text-[13px] font-medium ${darkTheme ? "text-neutral-200" : "text-neutral-700"}`} htmlFor="scessa-login-email">Email address</label>
-                <input id="scessa-login-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" className={`h-[50px] w-full rounded-2xl border px-4 text-[14px] outline-none transition focus:border-neutral-500 ${darkTheme ? "border-[#414149] bg-[#242428] text-white placeholder:text-neutral-500" : "border-neutral-200 bg-white text-neutral-950"}`} />
-                <button type="submit" disabled={emailBusy} className={`h-[50px] w-full rounded-full text-[14px] font-medium disabled:opacity-60 ${darkTheme ? "bg-[#34343a] text-white hover:bg-[#414149]" : "bg-neutral-950 text-white"}`}>{emailBusy ? "Sending code…" : "Send verification code"}</button>
-                <button type="button" onClick={() => { setLoginMode("providers"); setLoginError(""); }} className={`w-full py-2 text-[13px] ${darkTheme ? "text-neutral-400 hover:text-white" : "text-neutral-500 hover:text-neutral-900"}`}>Back to sign-in options</button>
+                <label className="block text-[13px] font-medium text-neutral-700" htmlFor="scessa-login-email">Email address</label>
+                <input id="scessa-login-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" className="h-[50px] w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[14px] outline-none transition focus:border-neutral-500" />
+                <button type="submit" disabled={emailBusy} className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-neutral-950 text-[14px] font-medium text-white disabled:opacity-60">{emailBusy && <LoginButtonSpinner />}{emailBusy ? "Sending code…" : "Send verification code"}</button>
+                <button type="button" onClick={() => { setLoginMode("providers"); setLoginError(""); }} className="w-full py-2 text-[13px] text-neutral-500 hover:text-neutral-900">Back to sign-in options</button>
               </form>
             )}
 
             {loginMode === "otp" && (
               <form onSubmit={verifyEmailCode} className="space-y-4">
-                <p className={`text-[13px] leading-5 ${darkTheme ? "text-neutral-400" : "text-neutral-500"}`}>Enter the 6-digit code sent to <span className={`font-medium ${darkTheme ? "text-neutral-100" : "text-neutral-800"}`}>{email}</span>.</p>
-                <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" className={`h-[56px] w-full rounded-2xl border px-4 text-center text-[21px] tracking-[.35em] outline-none focus:border-neutral-500 ${darkTheme ? "border-[#414149] bg-[#242428] text-white placeholder:text-neutral-500" : "border-neutral-200 bg-white text-neutral-950"}`} />
-                <button type="submit" disabled={emailBusy || otp.length !== 6} className={`h-[50px] w-full rounded-full text-[14px] font-medium disabled:opacity-50 ${darkTheme ? "bg-[#34343a] text-white hover:bg-[#414149]" : "bg-neutral-950 text-white"}`}>{emailBusy ? "Verifying…" : "Verify and continue"}</button>
-                <button type="button" onClick={() => void sendEmailCode()} disabled={emailBusy} className={`w-full py-1 text-[13px] ${darkTheme ? "text-neutral-400 hover:text-white" : "text-neutral-500 hover:text-neutral-900"}`}>Resend code</button>
-                <button type="button" onClick={() => { setLoginMode("email"); setOtp(""); setLoginError(""); }} className={`w-full text-[13px] ${darkTheme ? "text-neutral-400 hover:text-white" : "text-neutral-500 hover:text-neutral-900"}`}>Change email</button>
+                <p className="text-[13px] leading-5 text-neutral-500">Enter the 6-digit code sent to <span className="font-medium text-neutral-800">{email}</span>.</p>
+                <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" className="h-[56px] w-full rounded-2xl border border-neutral-200 bg-white px-4 text-center text-[21px] tracking-[.35em] outline-none focus:border-neutral-500" />
+                <button type="submit" disabled={emailBusy || otp.length !== 6} className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-neutral-950 text-[14px] font-medium text-white disabled:opacity-50">{emailBusy && <LoginButtonSpinner />}{emailBusy ? "Verifying…" : "Verify and continue"}</button>
+                <button type="button" onClick={() => void sendEmailCode()} disabled={emailBusy} className="w-full py-1 text-[13px] text-neutral-500 hover:text-neutral-900">Resend code</button>
+                <button type="button" onClick={() => { setLoginMode("email"); setOtp(""); setLoginError(""); }} className="w-full text-[13px] text-neutral-500 hover:text-neutral-900">Change email</button>
               </form>
             )}
 
-            {loginError && <p role="alert" className={`mt-5 rounded-xl px-4 py-3 text-[13px] leading-5 ${darkTheme ? "bg-red-950/50 text-red-200" : "bg-red-50 text-red-700"}`}>{loginError}</p>}
-            <p className={`mt-8 text-[11px] leading-5 ${darkTheme ? "text-neutral-400" : "text-neutral-400"}`}>By continuing, you agree to the ScessaAI Terms of Service and Privacy Policy.</p>
+            {loginError && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-700">{loginError}</p>}
+            <p className="mt-8 text-[11px] leading-5 text-neutral-400">By continuing, you agree to the Scessa Terms of Service and Privacy Policy.</p>
           </div>
         </section>
 
@@ -1367,7 +1345,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-[#050713]/80 via-[#050713]/20 to-transparent px-12 pb-12 pt-36 text-white">
             <p className="text-[11px] font-semibold uppercase tracking-[.24em] text-white/50">Explore beyond the ordinary</p>
             <h2 className="mt-3 max-w-[600px] text-[clamp(30px,4vw,54px)] font-medium leading-[1.05] tracking-[-.045em]">A wider space for ideas.</h2>
-            <p className="mt-4 max-w-[430px] text-[14px] leading-6 text-white/65">Think, create, learn and build with ScessaAI.</p>
+            <p className="mt-4 max-w-[430px] text-[14px] leading-6 text-white/65">Think, create, learn and build with Scessa.</p>
           </div>
         </section>
       </main>
@@ -1376,26 +1354,26 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
   if (stage === "profile") {
     return (
-      <main className={`fixed inset-0 z-[500] flex items-center justify-center overflow-y-auto px-5 py-10 ${darkTheme ? "bg-[#09090b] text-white" : "bg-[#fafafa] text-neutral-950"}`}>
-        <div className={`w-full max-w-[440px] rounded-[30px] border px-7 py-9 shadow-[0_22px_70px_rgba(0,0,0,.06)] sm:px-10 ${darkTheme ? "border-[#303036] bg-[#18181b] text-white" : "border-neutral-200 bg-white text-neutral-950"}`}>
-          <Image src={logoSrc} alt="ScessaAI" width={54} height={54} className="mx-auto" unoptimized draggable={false} />
+      <main className="fixed inset-0 z-[500] flex items-center justify-center overflow-y-auto bg-[#fafafa] px-5 py-10 text-neutral-950">
+        <div className="w-full max-w-[440px] rounded-[30px] border border-neutral-200 bg-white px-7 py-9 shadow-[0_22px_70px_rgba(0,0,0,.06)] sm:px-10">
+          <Image src="/icons/scessa-logo-black.svg" alt="Scessa" width={54} height={54} className="mx-auto" unoptimized draggable={false} />
           <h1 className="mt-6 text-center text-[27px] font-semibold tracking-[-.04em]">Set up your profile</h1>
-          <p className={`mt-2 text-center text-[13px] leading-6 ${darkTheme ? "text-neutral-400" : "text-neutral-500"}`}>Choose your name, username and age to finish setting up your profile.</p>
+          <p className="mt-2 text-center text-[13px] leading-6 text-neutral-500">Choose your name, username and age to finish setting up your profile.</p>
           <form onSubmit={saveProfile} className="mt-8 space-y-5">
             <div>
-              <label htmlFor="scessa-profile-name" className={`mb-2 block text-[13px] font-medium ${darkTheme ? "text-neutral-200" : "text-neutral-700"}`}>Your name</label>
-              <input id="scessa-profile-name" type="text" autoComplete="name" required maxLength={80} value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Name" className={`h-[51px] w-full rounded-2xl border px-4 text-[14px] outline-none transition focus:border-neutral-500 ${darkTheme ? "border-[#414149] bg-[#242428] text-white placeholder:text-neutral-500" : "border-neutral-200 bg-white text-neutral-950"}`} />
+              <label htmlFor="scessa-profile-name" className="mb-2 block text-[13px] font-medium text-neutral-700">Your name</label>
+              <input id="scessa-profile-name" type="text" autoComplete="name" required maxLength={80} value={profileName} onChange={(event) => setProfileName(event.target.value)} placeholder="Name" className="h-[51px] w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[14px] outline-none transition focus:border-neutral-500" />
             </div>
             <div>
-              <label htmlFor="scessa-profile-username" className={`mb-2 block text-[13px] font-medium ${darkTheme ? "text-neutral-200" : "text-neutral-700"}`}>Username</label>
-              <div className={`flex h-[51px] items-center rounded-2xl border px-4 focus-within:border-neutral-500 ${darkTheme ? "border-[#414149] bg-[#242428]" : "border-neutral-200 bg-white"}`}>
-                <span className={`mr-1 text-[14px] ${darkTheme ? "text-neutral-400" : "text-neutral-400"}`}>@</span>
-                <input id="scessa-profile-username" type="text" autoComplete="username" required maxLength={20} value={username} onChange={(event) => setUsername(event.target.value.replace(/^@/, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 20))} placeholder="yourusername" className={`min-w-0 flex-1 bg-transparent text-[14px] outline-none ${darkTheme ? "text-white placeholder:text-neutral-500" : "text-neutral-950 placeholder:text-neutral-300"}`} />
+              <label htmlFor="scessa-profile-username" className="mb-2 block text-[13px] font-medium text-neutral-700">Username</label>
+              <div className="flex h-[51px] items-center rounded-2xl border border-neutral-200 bg-white px-4 focus-within:border-neutral-500">
+                <span className="mr-1 text-[14px] text-neutral-400">@</span>
+                <input id="scessa-profile-username" type="text" autoComplete="username" required maxLength={20} value={username} onChange={(event) => setUsername(event.target.value.replace(/^@/, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 20))} placeholder="yourusername" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-neutral-300" />
               </div>
-              <p className={`mt-2 text-[11px] leading-5 ${darkTheme ? "text-neutral-400" : "text-neutral-400"}`}>Your unique identity for finding friends, invitations and AI conference chats. Use 3–20 letters, numbers or underscores.</p>
+              <p className="mt-2 text-[11px] leading-5 text-neutral-400">Your unique identity for finding friends, invitations and AI conference chats. Use 3–20 letters, numbers or underscores.</p>
             </div>
             <div>
-              <label htmlFor="scessa-profile-age" className={`mb-2 block text-[13px] font-medium ${darkTheme ? "text-neutral-200" : "text-neutral-700"}`}>Your age</label>
+              <label htmlFor="scessa-profile-age" className="mb-2 block text-[13px] font-medium text-neutral-700">Your age</label>
               <input
                 id="scessa-profile-age"
                 type="number"
@@ -1407,12 +1385,12 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
                 value={profileAge}
                 onChange={(event) => setProfileAge(event.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
                 placeholder="Age in years"
-                className={`h-[51px] w-full rounded-2xl border px-4 text-[14px] outline-none transition focus:border-neutral-500 ${darkTheme ? "border-[#414149] bg-[#242428] text-white placeholder:text-neutral-500" : "border-neutral-200 bg-white text-neutral-950"}`}
+                className="h-[51px] w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[14px] outline-none transition focus:border-neutral-500"
               />
-              <p className={`mt-2 text-[11px] leading-5 ${darkTheme ? "text-neutral-400" : "text-neutral-400"}`}>Enter your age in years. ScessaAI’s stated minimum age is 16.</p>
+              <p className="mt-2 text-[11px] leading-5 text-neutral-400">Enter your age in years. Scessa’s stated minimum age is 16.</p>
             </div>
-            {profileError && <p role="alert" className={`rounded-xl px-4 py-3 text-[13px] leading-5 ${darkTheme ? "bg-red-950/50 text-red-200" : "bg-red-50 text-red-700"}`}>{profileError}</p>}
-            <button type="submit" disabled={profileBusy} className={`h-[51px] w-full rounded-full text-[14px] font-medium transition disabled:opacity-60 ${darkTheme ? "bg-[#34343a] text-white hover:bg-[#414149]" : "bg-neutral-950 text-white hover:bg-neutral-800"}`}>{profileBusy ? "Saving profile…" : "Continue"}</button>
+            {profileError && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-700">{profileError}</p>}
+            <button type="submit" disabled={profileBusy} className="h-[51px] w-full rounded-full bg-neutral-950 text-[14px] font-medium text-white transition hover:bg-neutral-800 disabled:opacity-60">{profileBusy ? "Saving profile…" : "Continue"}</button>
           </form>
         </div>
       </main>
