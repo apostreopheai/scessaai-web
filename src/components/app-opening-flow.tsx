@@ -22,6 +22,7 @@ import {
 import { getApps, initializeApp } from "firebase/app";
 import { auth } from "@/lib/firebase";
 import ScessaLogoLoader from "@/components/scessaai-logo-loader";
+import { ensureAccountSession, getAccountSessionReference } from "@/lib/account-sessions";
 
 const BACKEND_URL =
   process.env.NEXT_PUBLIC_BACKEND_URL ||
@@ -457,6 +458,10 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           Accept: "application/json",
           ...(init?.body ? { "Content-Type": "application/json" } : {}),
           Authorization: `Bearer ${token}`,
+          "X-Scessa-Session": getAccountSessionReference(
+            user.uid,
+            authAppNameRef.current,
+          ) || "",
           ...(init?.headers || {}),
         },
         cache: "no-store",
@@ -524,6 +529,10 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         }
         if (rolePayload.tokenRefreshRequired) token = await getIdToken(user, true);
 
+        // Register or refresh this browser's independently persisted Firebase
+        // account session before any account/settings API request is made.
+        await ensureAccountSession(user, selectedAppName, BACKEND_URL);
+
         const [accountPayload, settingsPayload] = await Promise.all([
           authenticatedRequest<{ success: boolean; account: AccountPayload }>(user, "/api/account"),
           authenticatedRequest<{ success: boolean; settings: UserSettings }>(user, "/api/settings"),
@@ -559,6 +568,19 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
         setFlowStage("chat");
       } catch (error) {
         if (flowId !== flowRunRef.current) return;
+        const sessionErrorCode = (error as Error & { code?: string })?.code;
+        if (
+          sessionErrorCode === "ACCOUNT_SESSION_REVOKED" ||
+          sessionErrorCode === "ACCOUNT_SESSION_EXPIRED"
+        ) {
+          await signOut(instance).catch(() => undefined);
+          setCurrentUser(null);
+          setAccount(null);
+          setUserSettings({});
+          setLoginError("This device session ended. Sign in again to continue.");
+          setFlowStage("login");
+          return;
+        }
         console.error("Scessa startup data load failed:", error);
         setFlowError(
           error instanceof Error

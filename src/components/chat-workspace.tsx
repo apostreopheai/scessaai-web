@@ -24,6 +24,11 @@ import {
 } from "firebase/auth";
 
 import { auth } from "@/lib/firebase";
+import {
+  clearAccountSessionReference,
+  ensureAccountSession,
+  getAccountSessionReference,
+} from "@/lib/account-sessions";
 import { Upload as TusUpload } from "tus-js-client";
 import {
   CHAT_ATTACHMENTS_BUCKET,
@@ -1581,6 +1586,10 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           await getIdToken(currentUser, true);
         }
 
+        // The opening flow normally creates this record first. Calling the
+        // idempotent endpoint here also covers account switches and restored
+        // Firebase Auth instances inside ChatWorkspace.
+        await ensureAccountSession(currentUser, activeAuthAppName, BACKEND_URL);
         roleSynced.add(uid);
       } catch (error) {
         console.error("Supabase authentication role sync failed:", error);
@@ -1687,6 +1696,70 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       unsubscribe?.();
     };
   }, [activeAuth, activeAuthAppName, activeAuthInitialized]);
+
+  // Re-check the current device-session record periodically. If another
+  // device signs this session out, clear this local Firebase session as well.
+  useEffect(() => {
+    if (!user || !activeAuth || !authReady) return;
+
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const checkCurrentSession = async () => {
+      const sessionReference = getAccountSessionReference(user.uid, activeAuthAppName);
+      if (!sessionReference) return;
+
+      try {
+        const token = await getIdToken(user);
+        const response = await fetch(`${BACKEND_URL}/api/auth/sessions`, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "X-Scessa-Session": sessionReference,
+            Accept: "application/json",
+          },
+          cache: "no-store",
+        });
+        const payload = await response.json().catch(() => ({})) as { code?: string };
+
+        if (
+          response.status === 401 &&
+          ["ACCOUNT_SESSION_REVOKED", "ACCOUNT_SESSION_EXPIRED", "ACCOUNT_SESSION_NOT_FOUND", "ACCOUNT_SESSION_REQUIRED"].includes(payload.code || "")
+        ) {
+          clearAccountSessionReference(user.uid, activeAuthAppName);
+          await signOut(activeAuth).catch(() => undefined);
+          window.dispatchEvent(new CustomEvent("scessaai:logout", {
+            detail: { authAppName: activeAuthAppName },
+          }));
+        }
+      } catch (error) {
+        // A temporary network failure must not sign the user out.
+        console.warn("Account session refresh check failed:", error);
+      }
+    };
+
+    void ensureAccountSession(user, activeAuthAppName, BACKEND_URL)
+      .then(() => {
+        if (cancelled) return;
+        void checkCurrentSession();
+        timer = window.setInterval(() => void checkCurrentSession(), 60_000);
+      })
+      .catch(async (error) => {
+        const code = (error as Error & { code?: string })?.code;
+        if (!cancelled && (code === "ACCOUNT_SESSION_REVOKED" || code === "ACCOUNT_SESSION_EXPIRED")) {
+          clearAccountSessionReference(user.uid, activeAuthAppName);
+          await signOut(activeAuth).catch(() => undefined);
+          window.dispatchEvent(new CustomEvent("scessaai:logout", {
+            detail: { authAppName: activeAuthAppName },
+          }));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [user?.uid, activeAuth, activeAuthAppName, authReady]);
 
   useEffect(() => {
     if (authReady) onWorkspaceReady();
@@ -2729,6 +2802,10 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
+          "X-Scessa-Session": getAccountSessionReference(
+            user.uid,
+            activeAuthAppName,
+          ) || "",
         },
         body: JSON.stringify(requestBody),
         signal: controller.signal,
@@ -3486,6 +3563,27 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
     try {
       if (targetAccount.uid === user?.uid) {
+        const currentSessionReference = getAccountSessionReference(
+          targetAccount.uid,
+          activeAuthAppName,
+        );
+        if (currentSessionReference && user) {
+          try {
+            const firebaseToken = await getIdToken(user);
+            await fetch(`${BACKEND_URL}/api/auth/sessions/current`, {
+              method: "DELETE",
+              headers: {
+                Authorization: `Bearer ${firebaseToken}`,
+                "X-Scessa-Session": currentSessionReference,
+                Accept: "application/json",
+              },
+              cache: "no-store",
+            });
+          } catch (sessionError) {
+            console.warn("Could not revoke the current server session during sign-out:", sessionError);
+          }
+        }
+        clearAccountSessionReference(targetAccount.uid, activeAuthAppName);
         await signOut(activeAuth);
         setStoredAccounts((previous) => {
           const next = previous.filter((item) => item.uid !== targetAccount.uid);
@@ -3514,6 +3612,24 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       const targetAuth = getAuthForAppName(appName);
       const sessionUser = await waitForInitialAuthUser(targetAuth);
       if (sessionUser?.uid === targetAccount.uid) {
+        const sessionReference = getAccountSessionReference(targetAccount.uid, appName);
+        if (sessionReference) {
+          try {
+            const firebaseToken = await getIdToken(sessionUser);
+            await fetch(`${BACKEND_URL}/api/auth/sessions/current`, {
+              method: "DELETE",
+              headers: {
+                Authorization: `Bearer ${firebaseToken}`,
+                "X-Scessa-Session": sessionReference,
+                Accept: "application/json",
+              },
+              cache: "no-store",
+            });
+          } catch (sessionError) {
+            console.warn("Could not revoke the saved account session during sign-out:", sessionError);
+          }
+        }
+        clearAccountSessionReference(targetAccount.uid, appName);
         await signOut(targetAuth);
       }
 
@@ -5880,6 +5996,25 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 </div>
 
                 <div className="my-1 border-t border-black/[0.08]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setProfileHelpOpen(false);
+                    window.location.assign("/account/sessions");
+                  }}
+                  onMouseEnter={() => setProfileHelpOpen(false)}
+                  onFocus={() => setProfileHelpOpen(false)}
+                  className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-left text-[13px] transition-all duration-180"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-5 w-5 shrink-0" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="13" rx="2" />
+                    <path d="M8 21h8M12 17v4M7 8h10" strokeLinecap="round" />
+                  </svg>
+                  <span>Account sessions</span>
+                </button>
 
                 <button
                   type="button"

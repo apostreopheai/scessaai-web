@@ -81,7 +81,7 @@ app.use(
       return callback(new Error("Origin not allowed by CORS"));
     },
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Authorization", "Content-Type", "Accept"],
+    allowedHeaders: ["Authorization", "Content-Type", "Accept", "X-Scessa-Session"],
     optionsSuccessStatus: 204,
   })
 );
@@ -175,6 +175,162 @@ function isFirebaseConfigurationError(error) {
   );
 }
 
+const ACCOUNT_SESSION_HEADER = "x-scessa-session";
+const ACCOUNT_SESSION_REFERENCE_PATTERN = /^[a-f0-9]{64}$/i;
+const ACCOUNT_SESSION_TTL_DAYS = 30;
+const ACCOUNT_SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+
+function isAccountSessionBootstrapRequest(req) {
+  return req.method === "POST" && [
+    "/api/auth/bootstrap",
+    "/api/auth/supabase-role",
+    "/api/auth/sessions",
+  ].includes(req.path);
+}
+
+async function requireActiveAccountSession(req, res, next) {
+  const sessionReference = String(
+    req.get(ACCOUNT_SESSION_HEADER) || ""
+  ).trim().toLowerCase();
+
+  if (!ACCOUNT_SESSION_REFERENCE_PATTERN.test(sessionReference)) {
+    return res.status(401).json({
+      success: false,
+      error: "Your Scessa device session is missing. Sign in again.",
+      code: "ACCOUNT_SESSION_REQUIRED",
+    });
+  }
+
+  try {
+    const supabase = getSupabase();
+    const { data: identity, error: identityError } = await supabase
+      .from("ecosystem_identities")
+      .select("user_id")
+      .eq("provider", "firebase")
+      .eq("provider_subject", req.user.uid)
+      .maybeSingle();
+
+    throwSupabaseError(identityError, "Account session identity lookup failed");
+
+    if (!identity?.user_id) {
+      return res.status(403).json({
+        success: false,
+        error: "Your account identity is not linked to Scessa.",
+        code: "ACCOUNT_SESSION_IDENTITY_MISSING",
+      });
+    }
+
+    const sessionReferenceHash = createHash("sha256")
+      .update(sessionReference)
+      .digest("hex");
+    const { data: session, error: sessionError } = await supabase
+      .from("ecosystem_user_sessions")
+      .select("id,status,expires_at,last_seen_at")
+      .eq("user_id", identity.user_id)
+      .eq("session_reference_hash", sessionReferenceHash)
+      .maybeSingle();
+
+    throwSupabaseError(sessionError, "Account session lookup failed");
+
+    if (!session) {
+      return res.status(401).json({
+        success: false,
+        error: "This device session is no longer registered. Sign in again.",
+        code: "ACCOUNT_SESSION_NOT_FOUND",
+      });
+    }
+
+    if (session.status !== "active") {
+      const revoked = session.status === "revoked";
+      return res.status(401).json({
+        success: false,
+        error: revoked
+          ? "This device was signed out from your account. Sign in again to continue."
+          : "This device session has expired. Sign in again to continue.",
+        code: revoked ? "ACCOUNT_SESSION_REVOKED" : "ACCOUNT_SESSION_EXPIRED",
+      });
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(session.expires_at);
+
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt <= now) {
+      const { error: expireError } = await supabase
+        .from("ecosystem_user_sessions")
+        .update({ status: "expired" })
+        .eq("id", session.id)
+        .eq("user_id", identity.user_id)
+        .eq("status", "active");
+
+      throwSupabaseError(expireError, "Expired account session update failed");
+
+      return res.status(401).json({
+        success: false,
+        error: "This device session has expired. Sign in again to continue.",
+        code: "ACCOUNT_SESSION_EXPIRED",
+      });
+    }
+
+    req.accountSession = {
+      id: session.id,
+      userId: identity.user_id,
+      sessionReferenceHash,
+    };
+
+    const lastSeenAt = new Date(session.last_seen_at).getTime();
+    if (
+      !Number.isFinite(lastSeenAt) ||
+      now.getTime() - lastSeenAt >= ACCOUNT_SESSION_TOUCH_INTERVAL_MS
+    ) {
+      const refreshedExpiry = new Date(
+        now.getTime() + ACCOUNT_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000
+      ).toISOString();
+      const { data: touchedSession, error: touchError } = await supabase
+        .from("ecosystem_user_sessions")
+        .update({
+          last_seen_at: now.toISOString(),
+          expires_at: refreshedExpiry,
+        })
+        .eq("id", session.id)
+        .eq("user_id", identity.user_id)
+        .eq("status", "active")
+        .select("id")
+        .maybeSingle();
+
+      throwSupabaseError(touchError, "Account session activity update failed");
+
+      if (!touchedSession) {
+        return res.status(401).json({
+          success: false,
+          error: "This device session is no longer active. Sign in again.",
+          code: "ACCOUNT_SESSION_REVOKED",
+        });
+      }
+    }
+
+    return next();
+  } catch (error) {
+    if (isSupabaseConfigurationError(error)) {
+      return res.status(503).json({
+        success: false,
+        error: "The Scessa session service is unavailable.",
+        code: "ACCOUNT_SESSION_SERVICE_UNAVAILABLE",
+      });
+    }
+
+    console.error("Account session validation failed:", {
+      code: error?.code || null,
+      message: error?.message || null,
+    });
+
+    return res.status(503).json({
+      success: false,
+      error: "Could not verify this device session.",
+      code: "ACCOUNT_SESSION_VALIDATION_FAILED",
+    });
+  }
+}
+
 async function requireFirebaseUser(req, res, next) {
   const authorization = req.get("authorization") || "";
   const match = authorization.match(/^Bearer\s+(.+)$/i);
@@ -200,9 +356,14 @@ async function requireFirebaseUser(req, res, next) {
       displayName: decodedToken.name || null,
       avatarUrl: decodedToken.picture || null,
       authTime: Number(decodedToken.auth_time || 0),
+      authProvider: decodedToken.firebase?.sign_in_provider || "unknown",
     };
 
-    return next();
+    // Account bootstrap, Firebase-to-Supabase role setup and session creation
+    // must run before an active device-session reference exists. Every other
+    // authenticated API request is bound to a registered Scessa device session.
+    if (isAccountSessionBootstrapRequest(req)) return next();
+    return requireActiveAccountSession(req, res, next);
   } catch (error) {
     if (isFirebaseConfigurationError(error)) {
       console.error(
@@ -3716,6 +3877,436 @@ app.post(
         error:
           "Could not configure your Supabase authentication role.",
         code: "SUPABASE_ROLE_ASSIGNMENT_FAILED",
+      });
+    }
+  }
+);
+
+// --------------------------------------------------
+// Account session management
+// A session reference is generated by the Scessa browser and only its SHA-256
+// hash is stored in Supabase. Firebase remains the authentication authority.
+// --------------------------------------------------
+
+function accountSessionResponse(row, currentSessionId) {
+  return {
+    id: row.id,
+    authProvider: row.auth_provider,
+    deviceLabel: row.device_label || "Unknown device",
+    platform: row.platform || "Unknown platform",
+    trusted: row.is_trusted === true,
+    status: row.status,
+    issuedAt: row.issued_at,
+    lastSeenAt: row.last_seen_at,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at || null,
+    isCurrent: row.id === currentSessionId,
+  };
+}
+
+function normalizeAccountSessionText(value, maxLength) {
+  if (typeof value !== "string") return null;
+  const normalized = value.replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
+  return normalized || null;
+}
+
+app.post(
+  "/api/auth/sessions",
+  requireFirebaseUser,
+  requireSupabaseUser,
+  requireProductPermission("product.access"),
+  async (req, res) => {
+    const sessionReference = String(
+      req.get(ACCOUNT_SESSION_HEADER) || ""
+    ).trim().toLowerCase();
+
+    if (!ACCOUNT_SESSION_REFERENCE_PATTERN.test(sessionReference)) {
+      return res.status(400).json({
+        success: false,
+        error: "A valid device-session reference is required.",
+        code: "INVALID_ACCOUNT_SESSION_REFERENCE",
+      });
+    }
+
+    const supabase = getSupabase();
+    const userId = req.supabaseUser.id;
+    const sessionReferenceHash = createHash("sha256")
+      .update(sessionReference)
+      .digest("hex");
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAt = new Date(
+      now.getTime() + ACCOUNT_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000
+    ).toISOString();
+
+    const deviceLabel = normalizeAccountSessionText(
+      req.body?.deviceLabel,
+      120
+    ) || "Unknown device";
+    const platform = normalizeAccountSessionText(
+      req.body?.platform,
+      40
+    );
+    const authProvider = normalizeAccountSessionText(
+      req.user.authProvider,
+      40
+    ) || "unknown";
+
+    try {
+      const { data: existing, error: lookupError } = await supabase
+        .from("ecosystem_user_sessions")
+        .select("id,status,expires_at")
+        .eq("user_id", userId)
+        .eq("session_reference_hash", sessionReferenceHash)
+        .maybeSingle();
+
+      throwSupabaseError(lookupError, "Account session registration lookup failed");
+
+      if (existing) {
+        if (existing.status !== "active") {
+          const isRevoked = existing.status === "revoked";
+          return res.status(401).json({
+            success: false,
+            error: isRevoked
+              ? "This device session was revoked. Sign in again to create a new session."
+              : "This device session has expired. Sign in again to create a new session.",
+            code: isRevoked ? "ACCOUNT_SESSION_REVOKED" : "ACCOUNT_SESSION_EXPIRED",
+          });
+        }
+
+        if (new Date(existing.expires_at) <= now) {
+          await supabase
+            .from("ecosystem_user_sessions")
+            .update({ status: "expired" })
+            .eq("id", existing.id)
+            .eq("user_id", userId)
+            .eq("status", "active");
+
+          return res.status(401).json({
+            success: false,
+            error: "This device session has expired. Sign in again to create a new session.",
+            code: "ACCOUNT_SESSION_EXPIRED",
+          });
+        }
+
+        const { data: refreshed, error: refreshError } = await supabase
+          .from("ecosystem_user_sessions")
+          .update({
+            auth_provider: authProvider,
+            device_label: deviceLabel,
+            platform,
+            last_seen_at: nowIso,
+            expires_at: expiresAt,
+          })
+          .eq("id", existing.id)
+          .eq("user_id", userId)
+          .eq("status", "active")
+          .select("id,auth_provider,device_label,platform,is_trusted,status,issued_at,last_seen_at,expires_at,revoked_at")
+          .maybeSingle();
+
+        throwSupabaseError(refreshError, "Account session refresh failed");
+
+        if (!refreshed) {
+          return res.status(401).json({
+            success: false,
+            error: "This device session is no longer active. Sign in again.",
+            code: "ACCOUNT_SESSION_REVOKED",
+          });
+        }
+
+        return res.status(200).json({
+          success: true,
+          session: accountSessionResponse(refreshed, refreshed.id),
+          created: false,
+        });
+      }
+
+      const { data: created, error: insertError } = await supabase
+        .from("ecosystem_user_sessions")
+        .insert({
+          user_id: userId,
+          session_reference_hash: sessionReferenceHash,
+          auth_provider: authProvider,
+          device_label: deviceLabel,
+          platform,
+          device_fingerprint_hash: null,
+          is_trusted: false,
+          status: "active",
+          issued_at: nowIso,
+          last_seen_at: nowIso,
+          expires_at: expiresAt,
+        })
+        .select("id,auth_provider,device_label,platform,is_trusted,status,issued_at,last_seen_at,expires_at,revoked_at")
+        .single();
+
+      if (getErrorCode(insertError) === "23505") {
+        // Two browser tabs can register the same persisted reference at once.
+        // Re-read the winning row and return it when it is still active.
+        const { data: racedSession, error: racedLookupError } = await supabase
+          .from("ecosystem_user_sessions")
+          .select("id,status,expires_at")
+          .eq("user_id", userId)
+          .eq("session_reference_hash", sessionReferenceHash)
+          .maybeSingle();
+
+        throwSupabaseError(racedLookupError, "Concurrent account-session lookup failed");
+
+        if (racedSession?.status === "active" && new Date(racedSession.expires_at) > now) {
+          const { data: refreshedRace, error: refreshRaceError } = await supabase
+            .from("ecosystem_user_sessions")
+            .update({
+              auth_provider: authProvider,
+              device_label: deviceLabel,
+              platform,
+              last_seen_at: nowIso,
+              expires_at: expiresAt,
+            })
+            .eq("id", racedSession.id)
+            .eq("user_id", userId)
+            .eq("status", "active")
+            .select("id,auth_provider,device_label,platform,is_trusted,status,issued_at,last_seen_at,expires_at,revoked_at")
+            .maybeSingle();
+
+          throwSupabaseError(refreshRaceError, "Concurrent account-session refresh failed");
+          if (refreshedRace) {
+            return res.status(200).json({
+              success: true,
+              session: accountSessionResponse(refreshedRace, refreshedRace.id),
+              created: false,
+            });
+          }
+        }
+
+        return res.status(409).json({
+          success: false,
+          error: "This device-session reference is no longer active. Sign in again.",
+          code: racedSession?.status === "revoked" ? "ACCOUNT_SESSION_REVOKED" : "ACCOUNT_SESSION_REGISTRATION_CONFLICT",
+        });
+      }
+
+      throwSupabaseError(insertError, "Account session registration failed");
+
+      return res.status(201).json({
+        success: true,
+        session: accountSessionResponse(created, created.id),
+        created: true,
+      });
+    } catch (error) {
+      console.error("Account session registration failed:", {
+        code: error?.code || null,
+        message: error?.message || null,
+      });
+      return res.status(503).json({
+        success: false,
+        error: "Could not register this device session.",
+        code: "ACCOUNT_SESSION_REGISTRATION_FAILED",
+      });
+    }
+  }
+);
+
+app.get(
+  "/api/auth/sessions",
+  requireFirebaseUser,
+  requireSupabaseUser,
+  requireProductPermission("product.access"),
+  async (req, res) => {
+    try {
+      const supabase = getSupabase();
+      const nowIso = new Date().toISOString();
+      const { error: expireError } = await supabase
+        .from("ecosystem_user_sessions")
+        .update({ status: "expired" })
+        .eq("user_id", req.supabaseUser.id)
+        .eq("status", "active")
+        .lte("expires_at", nowIso);
+
+      throwSupabaseError(expireError, "Expired account-session cleanup failed");
+
+      const { data, error } = await supabase
+        .from("ecosystem_user_sessions")
+        .select("id,auth_provider,device_label,platform,is_trusted,status,issued_at,last_seen_at,expires_at,revoked_at")
+        .eq("user_id", req.supabaseUser.id)
+        .order("last_seen_at", { ascending: false })
+        .limit(50);
+
+      throwSupabaseError(error, "Account session list failed");
+
+      const sessions = (Array.isArray(data) ? data : []).map((row) =>
+        accountSessionResponse(row, req.accountSession.id)
+      );
+
+      return res.status(200).json({
+        success: true,
+        currentSessionId: req.accountSession.id,
+        activeCount: sessions.filter((session) => session.status === "active").length,
+        sessions,
+      });
+    } catch (error) {
+      console.error("Account session list failed:", error.code || error.message);
+      return res.status(503).json({
+        success: false,
+        error: "Could not load account sessions.",
+        code: "ACCOUNT_SESSION_LIST_FAILED",
+      });
+    }
+  }
+);
+
+async function revokeAccountSession(supabase, userId, sessionId) {
+  const { data, error } = await supabase
+    .from("ecosystem_user_sessions")
+    .update({
+      status: "revoked",
+      revoked_at: new Date().toISOString(),
+    })
+    .eq("id", sessionId)
+    .eq("user_id", userId)
+    .eq("status", "active")
+    .select("id")
+    .maybeSingle();
+
+  throwSupabaseError(error, "Account session revocation failed");
+  return Boolean(data?.id);
+}
+
+app.delete(
+  "/api/auth/sessions/current",
+  requireFirebaseUser,
+  requireSupabaseUser,
+  requireProductPermission("product.access"),
+  async (req, res) => {
+    try {
+      const revoked = await revokeAccountSession(
+        getSupabase(),
+        req.supabaseUser.id,
+        req.accountSession.id
+      );
+
+      return res.status(200).json({ success: true, revoked });
+    } catch (error) {
+      console.error("Current account session revocation failed:", error.code || error.message);
+      return res.status(503).json({
+        success: false,
+        error: "Could not end this device session.",
+        code: "ACCOUNT_SESSION_REVOKE_FAILED",
+      });
+    }
+  }
+);
+
+app.delete(
+  "/api/auth/sessions/:sessionId",
+  requireFirebaseUser,
+  requireSupabaseUser,
+  requireProductPermission("product.access"),
+  async (req, res) => {
+    if (!UUID_PATTERN.test(req.params.sessionId || "")) {
+      return res.status(400).json({
+        success: false,
+        error: "A valid account-session ID is required.",
+        code: "INVALID_ACCOUNT_SESSION_ID",
+      });
+    }
+
+    try {
+      const revoked = await revokeAccountSession(
+        getSupabase(),
+        req.supabaseUser.id,
+        req.params.sessionId
+      );
+
+      if (!revoked) {
+        return res.status(404).json({
+          success: false,
+          error: "That active account session was not found.",
+          code: "ACCOUNT_SESSION_NOT_FOUND",
+        });
+      }
+
+      return res.status(200).json({ success: true, revoked: true });
+    } catch (error) {
+      console.error("Remote account-session revocation failed:", error.code || error.message);
+      return res.status(503).json({
+        success: false,
+        error: "Could not sign out that device.",
+        code: "ACCOUNT_SESSION_REVOKE_FAILED",
+      });
+    }
+  }
+);
+
+app.post(
+  "/api/auth/sessions/revoke-others",
+  requireFirebaseUser,
+  requireSupabaseUser,
+  requireProductPermission("product.access"),
+  async (req, res) => {
+    try {
+      const { data, error } = await getSupabase()
+        .from("ecosystem_user_sessions")
+        .update({
+          status: "revoked",
+          revoked_at: new Date().toISOString(),
+        })
+        .eq("user_id", req.supabaseUser.id)
+        .eq("status", "active")
+        .neq("id", req.accountSession.id)
+        .select("id");
+
+      throwSupabaseError(error, "Other account-session revocation failed");
+
+      return res.status(200).json({
+        success: true,
+        revokedCount: Array.isArray(data) ? data.length : 0,
+      });
+    } catch (error) {
+      console.error("Other account-session revocation failed:", error.code || error.message);
+      return res.status(503).json({
+        success: false,
+        error: "Could not sign out the other devices.",
+        code: "ACCOUNT_SESSION_REVOKE_OTHERS_FAILED",
+      });
+    }
+  }
+);
+
+app.post(
+  "/api/auth/sessions/revoke-all",
+  requireFirebaseUser,
+  requireSupabaseUser,
+  requireProductPermission("product.access"),
+  async (req, res) => {
+    try {
+      const { data, error } = await getSupabase()
+        .from("ecosystem_user_sessions")
+        .update({
+          status: "revoked",
+          revoked_at: new Date().toISOString(),
+        })
+        .eq("user_id", req.supabaseUser.id)
+        .eq("status", "active")
+        .select("id");
+
+      throwSupabaseError(error, "All account-session revocation failed");
+
+      // Invalidate Firebase refresh tokens as a second layer. All devices must
+      // authenticate again after this action; it does not delete user accounts.
+      await getFirebaseAuth().revokeRefreshTokens(req.user.uid);
+
+      return res.status(200).json({
+        success: true,
+        revokedCount: Array.isArray(data) ? data.length : 0,
+      });
+    } catch (error) {
+      console.error("All account-session revocation failed:", error.code || error.message);
+      return res.status(503).json({
+        success: false,
+        error: "Could not end every account session.",
+        code: "ACCOUNT_SESSION_REVOKE_ALL_FAILED",
       });
     }
   }
