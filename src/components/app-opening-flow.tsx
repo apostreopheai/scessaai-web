@@ -393,6 +393,8 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
   const [otp, setOtp] = useState("");
   const [loginMode, setLoginMode] = useState<"providers" | "email" | "otp">("providers");
   const [busyProvider, setBusyProvider] = useState("");
+  const [providerRedirectLoading, setProviderRedirectLoading] = useState(false);
+  const [isDarkTheme, setIsDarkTheme] = useState(false);
   const [emailBusy, setEmailBusy] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
   const [cloudflareBusy, setCloudflareBusy] = useState(false);
@@ -409,6 +411,18 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
   useLayoutEffect(() => {
     applySavedScessaTheme();
+    const syncTheme = () => {
+      setIsDarkTheme(
+        document.documentElement.getAttribute("data-scessaai-app-theme") === "Dark",
+      );
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-scessaai-app-theme", "class", "style"],
+    });
+    return () => observer.disconnect();
   }, []);
 
   // Keep each onboarding screen on its own first-party URL path. The paths all
@@ -578,6 +592,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
       setWorkspaceLoaderFading(false);
       setLoginError("");
       setBusyProvider("");
+      setProviderRedirectLoading(false);
       setEmailBusy(false);
       setLoginMode("providers");
       setEmail("");
@@ -879,7 +894,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
       if (!window.turnstile || !turnstileContainerRef.current || turnstileWidgetIdRef.current) return;
       const widgetId = window.turnstile.render(turnstileContainerRef.current, {
         sitekey: TURNSTILE_SITE_KEY,
-        theme: "light",
+        theme: isDarkTheme ? "dark" : "light",
         callback: (token: string) => {
           void verifyTurnstile(token);
         },
@@ -913,7 +928,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
       script.onload = null;
     };
     // verifyTurnstile is stable through useCallback and stage gates this effect.
-  }, [stage, turnstileLoaded, verifyTurnstile]);
+  }, [stage, turnstileLoaded, verifyTurnstile, isDarkTheme]);
 
 
 
@@ -945,11 +960,19 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
             ? new GithubAuthProvider()
             : new TwitterAuthProvider();
 
+      // Let the provider button's spoke spinner be visible before showing
+      // the full-page, theme-aware Scessa loader during the redirect hand-off.
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
+      setProviderRedirectLoading(true);
+      await new Promise<void>((resolve) =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
+      );
+
       // Always leave Scessa and open the provider's own full-page sign-in page.
       // The result is recovered with getRedirectResult() when Scessa loads again.
       await signInWithRedirect(authInstance, provider);
-      // Keep the pressed button's spinner active while the browser navigates.
     } catch (error) {
+      setProviderRedirectLoading(false);
       setBusyProvider("");
       setLoginError(
         error instanceof Error
@@ -1128,7 +1151,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
   }, []);
 
   if (stage === "checking") {
-    return <div className="fixed inset-0 z-[500] bg-[#fafafa]" aria-label="Checking Scessa session" />;
+    return <LogoLoader label="Verifying your Scessa sign-in" />;
   }
 
   if (stage === "loader" || stage === "chat") {
@@ -1179,62 +1202,46 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
   if (stage === "cloudflare") {
     return (
-      <main className="fixed inset-0 z-[500] flex min-h-[100dvh] flex-col overflow-y-auto bg-[#fafafa] px-6 text-neutral-900">
-        {/* Top-left Scessa wordmark */}
+      <main
+        className={`fixed inset-0 z-[500] flex min-h-[100dvh] flex-col overflow-y-auto px-6 ${isDarkTheme ? "bg-[#090a0d] text-neutral-100" : "bg-[#fafafa] text-neutral-900"}`}
+      >
         <header className="flex w-full shrink-0 items-center py-6 md:px-5 md:py-7">
           <a href="/" aria-label="Scessa home" className="inline-flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-4">
-            <Image
-              src="/icons/scessa-logo-black.svg"
-              alt=""
-              width={34}
-              height={34}
-              className="h-[34px] w-[34px] object-contain"
-              unoptimized
-              draggable={false}
-            />
-            <span className="text-[19px] font-semibold tracking-[-0.045em] text-neutral-900">
+            <Image src={isDarkTheme ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"} alt="Scessa" width={34} height={34} unoptimized draggable={false} />
+            <span className={`text-[19px] font-semibold tracking-[-0.045em] ${isDarkTheme ? "text-neutral-300" : "text-neutral-950"}`}>
               Scessa
             </span>
           </a>
         </header>
 
-        {/* Verification remains centered in the available page space */}
         <section className="flex flex-1 items-center justify-center py-8">
-          <div className="w-full max-w-[430px] rounded-[28px] border border-neutral-200 bg-white px-7 py-9 text-center shadow-[0_24px_80px_rgba(0,0,0,.06)] sm:px-9 sm:py-10">
-            <Image
-              src="/icons/scessa-logo-black.svg"
-              alt="Scessa verification"
-              width={62}
-              height={62}
-              className="mx-auto"
-              unoptimized
-              draggable={false}
-            />
-            <h1 className="mt-5 text-[23px] font-semibold tracking-tight">
+          <div className={`w-full max-w-[430px] rounded-[28px] border px-7 py-9 text-center shadow-[0_24px_80px_rgba(0,0,0,.06)] sm:px-9 sm:py-10 ${isDarkTheme ? "border-neutral-800 bg-[#111317]" : "border-neutral-200 bg-white"}`}>
+            <div className="mx-auto flex justify-center">
+              <Image src={isDarkTheme ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"} alt="Scessa" width={62} height={62} unoptimized draggable={false} />
+            </div>
+            <h1 className={`mt-5 text-[23px] font-semibold tracking-tight ${isDarkTheme ? "text-neutral-100" : "text-neutral-950"}`}>
               Verify your browser
             </h1>
-            <p className="mx-auto mt-2 max-w-[320px] text-sm leading-6 text-neutral-500">
+            <p className={`mx-auto mt-2 max-w-[320px] text-sm leading-6 ${isDarkTheme ? "text-neutral-400" : "text-neutral-500"}`}>
               Complete Cloudflare verification to continue to Scessa.
             </p>
             {!TURNSTILE_SITE_KEY ? (
-              <p className="mt-6 rounded-2xl bg-amber-50 px-4 py-3 text-left text-xs leading-5 text-amber-800">
+              <p className={`mt-6 rounded-2xl px-4 py-3 text-left text-xs leading-5 ${isDarkTheme ? "bg-amber-950/40 text-amber-200" : "bg-amber-50 text-amber-800"}`}>
                 Cloudflare Turnstile is not configured. Add the site key and secret key to the environment before enabling sign-in.
               </p>
             ) : (
               <div className="mt-7 flex min-h-[66px] justify-center" ref={turnstileContainerRef} />
             )}
             {cloudflareBusy && (
-              <p className="mt-3 text-xs text-neutral-500">Verifying…</p>
+              <p className={`mt-3 text-xs ${isDarkTheme ? "text-neutral-400" : "text-neutral-500"}`}>Verifying…</p>
             )}
             {cloudflareError && (
               <div className="mt-4">
-                <p role="alert" className="text-sm text-red-600">
-                  {cloudflareError}
-                </p>
+                <p role="alert" className="text-sm text-red-500">{cloudflareError}</p>
                 <button
                   type="button"
                   onClick={() => window.location.reload()}
-                  className="mt-3 rounded-full border border-neutral-200 px-4 py-2 text-[12px] font-medium text-neutral-700 transition hover:bg-neutral-50"
+                  className={`mt-3 rounded-full border px-4 py-2 text-[12px] font-medium transition ${isDarkTheme ? "border-neutral-700 text-neutral-300 hover:bg-neutral-800" : "border-neutral-200 text-neutral-700 hover:bg-neutral-50"}`}
                 >
                   Reload verification
                 </button>
@@ -1243,29 +1250,14 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           </div>
         </section>
 
-        {/* Centered brand mark, followed by the two legal links */}
         <footer className="w-full shrink-0 pb-6 pt-3 md:pb-7">
           <div className="mx-auto flex w-full max-w-[420px] flex-col items-center">
-            <Image
-              src="/icons/scessa-logo-black.svg"
-              alt="Scessa"
-              width={30}
-              height={30}
-              className="h-[30px] w-[30px] object-contain opacity-75"
-              unoptimized
-              draggable={false}
-            />
-            <nav aria-label="Legal links" className="mt-3 flex w-full items-center justify-between px-1 text-[11px] font-medium text-neutral-500">
-              <a
-                href="/privacy-policy"
-                className="rounded-sm transition hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
-              >
+            <Image src={isDarkTheme ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"} alt="Scessa" width={30} height={30} unoptimized draggable={false} />
+            <nav aria-label="Legal links" className={`mt-3 flex w-full items-center justify-between px-1 text-[11px] font-medium ${isDarkTheme ? "text-neutral-500" : "text-neutral-500"}`}>
+              <a href="/privacy-policy" className={`rounded-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 ${isDarkTheme ? "hover:text-neutral-200" : "hover:text-neutral-900"}`}>
                 Privacy Policy
               </a>
-              <a
-                href="/terms-of-service"
-                className="rounded-sm transition hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
-              >
+              <a href="/terms-of-service" className={`rounded-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 ${isDarkTheme ? "hover:text-neutral-200" : "hover:text-neutral-900"}`}>
                 Terms of Service
               </a>
             </nav>
@@ -1276,79 +1268,100 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
   }
 
   if (stage === "login") {
+    const panelClass = isDarkTheme
+      ? "bg-[#090a0d] text-neutral-100 shadow-[8px_0_30px_rgba(0,0,0,0.24)]"
+      : "bg-[#f3f3f3] text-neutral-950 shadow-[8px_0_26px_rgba(0,0,0,0.035)]";
+    const providerButtonClass = isDarkTheme
+      ? "border-neutral-800 bg-[#111214] text-neutral-400 hover:bg-[#191a1e] hover:text-neutral-200"
+      : "border-neutral-200 bg-white text-neutral-900 hover:bg-neutral-50";
+    const brandTextClass = isDarkTheme ? "text-neutral-400" : "text-neutral-950";
+    const secondaryTextClass = isDarkTheme ? "text-neutral-400" : "text-neutral-500";
     return (
-      <main className="scessaai-login-page fixed inset-0 z-[500] flex min-h-[100dvh] flex-col overflow-y-auto bg-white text-neutral-950 md:flex-row md:overflow-hidden">
-        <div className="relative h-[23dvh] min-h-[150px] w-full shrink-0 overflow-hidden md:hidden">
-          <SpaceScene />
-        </div>
-        <section className="scessaai-login-panel relative z-10 flex min-h-0 w-full flex-1 shrink-0 flex-col justify-center overflow-y-auto rounded-[28px] bg-[#f3f3f3] px-7 py-8 shadow-[8px_0_26px_rgba(0,0,0,0.035)] md:w-[440px] md:flex-none md:rounded-[30px] md:px-10 md:py-9 lg:w-[470px] xl:w-[500px]">
-          <div className="mx-auto w-full max-w-[360px]">
-            <div className="mb-10 flex items-center gap-3">
-              <Image src="/icons/scessa-logo-black.svg" alt="Scessa logo" width={42} height={42} className="h-[42px] w-[42px]" style={{ filter: "brightness(0) saturate(100%)", opacity: 1 }} unoptimized draggable={false} />
-              <span className="text-[21px] font-semibold tracking-[-0.04em]">Scessa</span>
-            </div>
-            <div className="mb-8">
-              <h1 className="text-[30px] font-semibold tracking-[-0.045em]">Welcome to Scessa</h1>
-              <p className="mt-2 text-[14px] leading-6 text-neutral-500">Sign in or create your account to continue.</p>
-            </div>
-
-            {loginMode === "providers" && (
-              <div className="space-y-3">
-                {(["Google", "GitHub", "X"] as const).map((providerName) => (
-                  <button
-                    key={providerName}
-                    type="button"
-                    onClick={() => void handleProviderSignIn(providerName)}
-                    disabled={Boolean(busyProvider)}
-                    className="relative flex h-[50px] w-full items-center justify-center rounded-full border border-neutral-200 bg-white text-[14px] font-medium text-neutral-800 transition hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60"
-                    style={{ backgroundColor: "#ffffff", borderColor: "#e5e5e5", color: "#171717" }}
-                  >
-                    <span className="absolute left-5 flex h-5 w-5 items-center justify-center">
-                      {busyProvider === providerName ? <LoginButtonSpinner /> : <LoginProviderIcon provider={providerName} />}
-                    </span>
-                    <span>{busyProvider === providerName ? `Opening ${providerName}…` : `Continue with ${providerName}`}</span>
-                  </button>
-                ))}
-                <div className="flex items-center gap-3 py-2">
-                  <span className="h-px flex-1 bg-neutral-200" /><span className="text-[11px] font-semibold tracking-[.16em] text-neutral-400">OR</span><span className="h-px flex-1 bg-neutral-200" />
-                </div>
-                <button type="button" onClick={() => { setLoginError(""); setLoginMode("email"); }} className="relative flex h-[50px] w-full items-center justify-center rounded-full border border-neutral-200 bg-white text-[14px] font-medium text-neutral-800 transition hover:bg-neutral-50" style={{ backgroundColor: "#ffffff", borderColor: "#e5e5e5", color: "#171717" }}><span className="absolute left-5 flex h-5 w-5 items-center justify-center"><LoginProviderIcon provider="Email" /></span><span>Continue with Email</span></button>
+      <>
+        <main className={`scessaai-login-page fixed inset-0 z-[500] flex min-h-[100dvh] flex-col md:flex-row md:overflow-hidden ${isDarkTheme ? "bg-[#050608] text-neutral-100" : "bg-white text-neutral-950"}`}>
+          <div className="relative h-[23dvh] min-h-[150px] w-full shrink-0 overflow-hidden md:hidden">
+            <SpaceScene />
+          </div>
+          <section className={`scessaai-login-panel relative z-10 flex min-h-0 w-full flex-1 shrink-0 flex-col justify-center overflow-y-auto rounded-r-[28px] rounded-l-none px-7 py-8 md:w-[440px] md:flex-none md:rounded-r-[30px] md:rounded-l-none md:px-10 md:py-9 lg:w-[470px] xl:w-[500px] ${panelClass}`}>
+            <div className="mx-auto w-full max-w-[360px]">
+              <div className="mb-10 flex items-center gap-3">
+                <Image src={isDarkTheme ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"} alt="Scessa" width={42} height={42} unoptimized draggable={false} />
+                <span className={`text-[21px] font-semibold tracking-[-0.04em] ${brandTextClass}`}>Scessa</span>
               </div>
-            )}
+              <div className="mb-8">
+                <h1 className={`text-[30px] font-semibold tracking-[-0.045em] ${isDarkTheme ? "text-neutral-100" : "text-neutral-950"}`}>Welcome to Scessa</h1>
+                <p className={`mt-2 text-[14px] leading-6 ${secondaryTextClass}`}>Sign in or create your account to continue.</p>
+              </div>
 
-            {loginMode === "email" && (
-              <form onSubmit={sendEmailCode} className="space-y-4">
-                <label className="block text-[13px] font-medium text-neutral-700" htmlFor="scessa-login-email">Email address</label>
-                <input id="scessa-login-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" className="h-[50px] w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[14px] outline-none transition focus:border-neutral-500" />
-                <button type="submit" disabled={emailBusy} className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-neutral-950 text-[14px] font-medium text-white disabled:opacity-60">{emailBusy && <LoginButtonSpinner />}{emailBusy ? "Sending code…" : "Send verification code"}</button>
-                <button type="button" onClick={() => { setLoginMode("providers"); setLoginError(""); }} className="w-full py-2 text-[13px] text-neutral-500 hover:text-neutral-900">Back to sign-in options</button>
-              </form>
-            )}
+              {loginMode === "providers" && (
+                <div className="space-y-3">
+                  {(["Google", "GitHub", "X"] as const).map((providerName) => (
+                    <button
+                      key={providerName}
+                      type="button"
+                      onClick={() => void handleProviderSignIn(providerName)}
+                      disabled={Boolean(busyProvider)}
+                      className={`relative flex h-[50px] w-full items-center justify-center rounded-full border text-[14px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${providerButtonClass}`}
+                    >
+                      <span className="absolute left-5 flex h-5 w-5 items-center justify-center">
+                        {busyProvider === providerName ? <LoginButtonSpinner /> : <LoginProviderIcon provider={providerName} />}
+                      </span>
+                      <span>{busyProvider === providerName ? `Opening ${providerName}…` : `Continue with ${providerName}`}</span>
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-3 py-2">
+                    <span className={`h-px flex-1 ${isDarkTheme ? "bg-neutral-800" : "bg-neutral-200"}`} />
+                    <span className={`text-[11px] font-semibold tracking-[.16em] ${isDarkTheme ? "text-neutral-500" : "text-neutral-400"}`}>OR</span>
+                    <span className={`h-px flex-1 ${isDarkTheme ? "bg-neutral-800" : "bg-neutral-200"}`} />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => { setLoginError(""); setLoginMode("email"); }}
+                    className={`relative flex h-[50px] w-full items-center justify-center rounded-full border text-[14px] font-medium transition ${providerButtonClass}`}
+                  >
+                    <span className="absolute left-5 flex h-5 w-5 items-center justify-center"><LoginProviderIcon provider="Email" /></span>
+                    <span>Continue with Email</span>
+                  </button>
+                </div>
+              )}
 
-            {loginMode === "otp" && (
-              <form onSubmit={verifyEmailCode} className="space-y-4">
-                <p className="text-[13px] leading-5 text-neutral-500">Enter the 6-digit code sent to <span className="font-medium text-neutral-800">{email}</span>.</p>
-                <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" className="h-[56px] w-full rounded-2xl border border-neutral-200 bg-white px-4 text-center text-[21px] tracking-[.35em] outline-none focus:border-neutral-500" />
-                <button type="submit" disabled={emailBusy || otp.length !== 6} className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-neutral-950 text-[14px] font-medium text-white disabled:opacity-50">{emailBusy && <LoginButtonSpinner />}{emailBusy ? "Verifying…" : "Verify and continue"}</button>
-                <button type="button" onClick={() => void sendEmailCode()} disabled={emailBusy} className="w-full py-1 text-[13px] text-neutral-500 hover:text-neutral-900">Resend code</button>
-                <button type="button" onClick={() => { setLoginMode("email"); setOtp(""); setLoginError(""); }} className="w-full text-[13px] text-neutral-500 hover:text-neutral-900">Change email</button>
-              </form>
-            )}
+              {loginMode === "email" && (
+                <form onSubmit={sendEmailCode} className="space-y-4">
+                  <label className={`block text-[13px] font-medium ${isDarkTheme ? "text-neutral-300" : "text-neutral-700"}`} htmlFor="scessa-login-email">Email address</label>
+                  <input id="scessa-login-email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" className={`h-[50px] w-full rounded-2xl border px-4 text-[14px] outline-none transition focus:border-neutral-500 ${isDarkTheme ? "border-neutral-800 bg-[#111214] text-neutral-100 placeholder:text-neutral-600" : "border-neutral-200 bg-white text-neutral-950"}`} />
+                  <button type="submit" disabled={emailBusy} className={`flex h-[50px] w-full items-center justify-center gap-2 rounded-full border text-[14px] font-medium transition disabled:opacity-60 ${providerButtonClass}`}>{emailBusy && <LoginButtonSpinner />}{emailBusy ? "Sending code…" : "Send verification code"}</button>
+                  <button type="button" onClick={() => { setLoginMode("providers"); setLoginError(""); }} className={`w-full py-2 text-[13px] ${secondaryTextClass} ${isDarkTheme ? "hover:text-neutral-200" : "hover:text-neutral-900"}`}>Back to sign-in options</button>
+                </form>
+              )}
 
-            {loginError && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-700">{loginError}</p>}
-            <p className="mt-8 text-[11px] leading-5 text-neutral-400">By continuing, you agree to the Scessa Terms of Service and Privacy Policy.</p>
-          </div>
-        </section>
+              {loginMode === "otp" && (
+                <form onSubmit={verifyEmailCode} className="space-y-4">
+                  <p className={`text-[13px] leading-5 ${secondaryTextClass}`}>Enter the 6-digit code sent to <span className={`font-medium ${isDarkTheme ? "text-neutral-200" : "text-neutral-800"}`}>{email}</span>.</p>
+                  <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={otp} onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" className={`h-[56px] w-full rounded-2xl border px-4 text-center text-[21px] tracking-[.35em] outline-none focus:border-neutral-500 ${isDarkTheme ? "border-neutral-800 bg-[#111214] text-neutral-100 placeholder:text-neutral-600" : "border-neutral-200 bg-white text-neutral-950"}`} />
+                  <button type="submit" disabled={emailBusy || otp.length !== 6} className={`flex h-[50px] w-full items-center justify-center gap-2 rounded-full border text-[14px] font-medium transition disabled:opacity-50 ${providerButtonClass}`}>{emailBusy && <LoginButtonSpinner />}{emailBusy ? "Verifying…" : "Verify and continue"}</button>
+                  <button type="button" onClick={() => void sendEmailCode()} disabled={emailBusy} className={`w-full py-1 text-[13px] disabled:opacity-50 ${secondaryTextClass} ${isDarkTheme ? "hover:text-neutral-200" : "hover:text-neutral-900"}`}>Resend code</button>
+                  <button type="button" onClick={() => { setLoginMode("email"); setOtp(""); setLoginError(""); }} className={`w-full text-[13px] ${secondaryTextClass} ${isDarkTheme ? "hover:text-neutral-200" : "hover:text-neutral-900"}`}>Change email</button>
+                </form>
+              )}
 
-        <section className="relative hidden min-w-0 flex-1 overflow-hidden md:block">
-          <SpaceScene />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-[#050713]/80 via-[#050713]/20 to-transparent px-12 pb-12 pt-36 text-white">
-            <p className="text-[11px] font-semibold uppercase tracking-[.24em] text-white/50">Explore beyond the ordinary</p>
-            <h2 className="mt-3 max-w-[600px] text-[clamp(30px,4vw,54px)] font-medium leading-[1.05] tracking-[-.045em]">A wider space for ideas.</h2>
-            <p className="mt-4 max-w-[430px] text-[14px] leading-6 text-white/65">Think, create, learn and build with Scessa.</p>
-          </div>
-        </section>
-      </main>
+              {loginError && <p role="alert" className="mt-5 rounded-xl bg-red-500/10 px-4 py-3 text-[13px] leading-5 text-red-500">{loginError}</p>}
+              <p className={`mt-8 text-[11px] leading-5 ${isDarkTheme ? "text-neutral-600" : "text-neutral-400"}`}>By continuing, you agree to the Scessa Terms of Service and Privacy Policy.</p>
+            </div>
+          </section>
+
+          <section className="relative hidden min-w-0 flex-1 overflow-hidden md:block">
+            <SpaceScene />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-[#050713]/80 via-[#050713]/20 to-transparent px-12 pb-12 pt-36 text-white">
+              <p className="text-[11px] font-semibold uppercase tracking-[.24em] text-white/50">Explore beyond the ordinary</p>
+              <h2 className="mt-3 max-w-[600px] text-[clamp(30px,4vw,54px)] font-medium leading-[1.05] tracking-[-.045em]">A wider space for ideas.</h2>
+              <p className="mt-4 max-w-[430px] text-[14px] leading-6 text-white/65">Think, create, learn and build with Scessa.</p>
+            </div>
+          </section>
+        </main>
+        {providerRedirectLoading && (
+          <LogoLoader label={`Opening ${busyProvider || "provider"} sign-in`} />
+        )}
+      </>
     );
   }
 
