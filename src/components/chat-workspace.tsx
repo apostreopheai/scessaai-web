@@ -33,6 +33,7 @@ import {
   getSupabaseStorageConfig,
 } from "@/lib/supabase";
 import { MultiactionButton } from "@/components/multiaction-icons";
+import ScessaLogoLoader from "@/components/scessaai-logo-loader";
 import NotificationHost from "@/components/notification-host";
 import PluginsInterface from "@/components/plugins-interface";
 import LibraryInterface from "@/components/library-interface";
@@ -104,22 +105,122 @@ const ALLOWED_PROVIDERS = new Set([
   "nvidia",
 ]);
 
-const FEATURED_MODEL_PATTERNS: Record<string, RegExp> = {
-  openai: /gpt[- ]?6(?:\.2)?[ -]?(?:astra|sol|luna)|gpt[- ]?6\.1[ -]?(?:astra|sol)|gpt[- ]?5\.6[ -]?(?:luna|sol)/i,
-  anthropic: /claude\s+(?:fable\s+5\.2|opus\s+5\.5|sonnet\s+5\.5|haiku\s+5\.5)/i,
-  google: /gemini\s+4\s+(?:neon|carbon|hydrogen)|gemini\s+3\.8\s+(?:pro|flash)/i,
-  perplexity: /decider(?:\s+flash)?/i,
-  "x-ai": /grok\s+(?:4\.5|latest)/i,
-  nvidia: /nemotron\s+(?:3\s+ultra|3\.5\s+(?:super\s+vl|lightning))/i,
+const DEFAULT_FREE_MODEL_ID = "nvidia/nemotron-3.5-lightning:free";
+
+const DEFAULT_FREE_MODEL_OPTION: ModelOption = {
+  id: DEFAULT_FREE_MODEL_ID,
+  name: "Nemotron 3.5 Lightning",
+  provider: "nvidia",
+  type: "model",
+  isFree: true,
 };
 
-// Official Suno v6 family. Display-only until a music-generation integration is connected.
-const SUNO_MODEL_OPTIONS = [
-  { id: "suno:v6", name: "Suno v6", provider: "Suno" },
-  { id: "suno:v6-wild", name: "Suno v6-wild", provider: "Suno" },
-  { id: "suno:v6-mini", name: "Suno v6-mini", provider: "Suno" },
-  { id: "suno:speech", name: "Suno Speech", provider: "Suno" },
+const MODEL_PROVIDER_GROUPS = [
+  { id: "openai", label: "ChatGPT" },
+  { id: "anthropic", label: "Claude" },
+  { id: "google", label: "Gemini" },
+  { id: "perplexity", label: "Perplexity" },
+  { id: "x-ai", label: "Grok" },
+  { id: "nvidia", label: "NVIDIA" },
 ] as const;
+
+// Ordered curated allowlists: at most five current, general-purpose chat models
+// per provider. Provider catalogue results remain dynamic, but only these
+// explicitly selected flagship families can appear in the picker.
+const BEST_MODEL_PATTERNS: Record<string, RegExp[]> = {
+  openai: [
+    /gpt[-\s]?6\.3[-\s]?astra/i,
+    /gpt[-\s]?6\.2[-\s]?sol/i,
+    /gpt[-\s]?6\.1[-\s]?terra/i,
+    /gpt[-\s]?6[-\s]?luna/i,
+    /gpt[-\s]?6\.2[-\s]?astra/i,
+  ],
+  anthropic: [
+    /claude[-\s]+opus[-\s]+5\.6/i,
+    /claude[-\s]+sonnet[-\s]+5\.6/i,
+    /claude[-\s]+fable[-\s]+5\.2/i,
+    /claude[-\s]+haiku[-\s]+5\.5/i,
+  ],
+  google: [
+    /gemini[-\s]+helium[-\s]+latest/i,
+    /gemini[-\s]+helium(?![-\s]+latest)/i,
+    /gemini[-\s]+(?:carbon(?:[-\s]+latest)?|4[-\s]+carbon)/i,
+    /gemini[-\s]+(?:neon(?:[-\s]+latest)?|4[-\s]+neon)/i,
+    /gemini[-\s]+4[-\s]+hydrogen/i,
+  ],
+  perplexity: [
+    /sonar[-\s]+pro[-\s]+search/i,
+    /sonar[-\s]+deep[-\s]+research/i,
+    /sonar[-\s]+reasoning[-\s]+pro/i,
+    /sonar[-\s]+pro/i,
+    /sonar(?!.*(?:decider|guardian|embed|reasoning))/i,
+  ],
+  "x-ai": [
+    /grok[-\s]+4\.7(?:\b|$)/i,
+    /grok[-\s]+4\.6(?:\b|$)/i,
+    /grok[-\s]+4\.5(?:\b|$)/i,
+    /grok[-\s]+4\.3(?:\b|$)/i,
+    /grok[-\s]+4\.20(?:[-\s]+multi[-\s]?agent)?/i,
+  ],
+  nvidia: [
+    /nemotron[-\s]+3\.5[-\s]+super[-\s]+vl/i,
+    /nemotron[-\s]+3\.5[-\s]+lightning/i,
+    /nemotron[-\s]+3(?:\.5)?[-\s]+ultra/i,
+    /nemotron[-\s]+3(?:\.5)?[-\s]+nano[-\s]+omni/i,
+    /nemotron[-\s]+3\.5[-\s]+bolt/i,
+  ],
+};
+
+const BATCH_MODEL_PATTERN = /(?:\(\s*batch\s*\)|\bbatch\b|:batch(?:$|[/:._-])|[-_.]batch(?:$|[-_.]))/i;
+const NON_CHAT_MODEL_PATTERN = /\b(?:embedding|embeddings|embed|rerank|moderation|transcrib(?:e|er|tion)|speech[-\s]?to[-\s]?text|text[-\s]?to[-\s]?speech|\btts\b|\basr\b|decider|guardian|image[-\s]?generation)\b/i;
+
+const PROVIDER_LOGO_PATHS: Record<string, string> = {
+  openai: "/icons/chatgpt.svg",
+  anthropic: "/icons/claude.svg",
+  google: "/icons/gemini.svg",
+  perplexity: "/icons/perplexity.svg",
+  "x-ai": "/icons/grok.svg",
+  nvidia: "/icons/nvidia.svg",
+};
+
+function isBatchModel(model: Pick<OpenRouterModel, "id" | "name">) {
+  return BATCH_MODEL_PATTERN.test(`${model.id} ${model.name}`);
+}
+
+function isSelectableChatModel(model: OpenRouterModel) {
+  const label = `${model.id} ${model.name}`;
+  return !isBatchModel(model) && !NON_CHAT_MODEL_PATTERN.test(label);
+}
+
+function ProviderLogo({ provider, size = 20 }: { provider: string; size?: number }) {
+  const [failed, setFailed] = useState(false);
+  const src = PROVIDER_LOGO_PATHS[provider.toLowerCase()];
+  const fallback = ({ openai: "O", anthropic: "C", google: "G", perplexity: "P", "x-ai": "X", nvidia: "N" } as Record<string, string>)[provider.toLowerCase()] || provider.slice(0, 1).toUpperCase();
+
+  if (!src || failed) {
+    return (
+      <span
+        aria-label={formatProviderName(provider)}
+        className="inline-flex shrink-0 items-center justify-center rounded-full bg-neutral-200 text-[10px] font-semibold text-neutral-700 dark:bg-white/10 dark:text-neutral-200"
+        style={{ width: size, height: size }}
+      >
+        {fallback}
+      </span>
+    );
+  }
+
+  return (
+    <Image
+      src={src}
+      alt={`${formatProviderName(provider)} logo`}
+      width={size}
+      height={size}
+      className="shrink-0 object-contain"
+      onError={() => setFailed(true)}
+      unoptimized
+    />
+  );
+}
 
 const greetings = [
   "How can I help you?",
@@ -128,7 +229,7 @@ const greetings = [
   "What would you like to explore?",
   "What can we create today?",
   "What would you like to know?",
-  "How can ScessaAI help?",
+  "How can Scessa help?",
   "What should we work on?",
 ];
 
@@ -384,18 +485,62 @@ interface RecentChat {
 
 type SidebarChatIconName = "pin" | "rename" | "share" | "link" | "lock" | "project" | "delete";
 
+const SIDEBAR_CHAT_ICON_PATHS: Record<SidebarChatIconName, string> = {
+  pin: "/icons/pin.svg",
+  rename: "/icons/edit.svg",
+  share: "/icons/share.svg",
+  link: "/icons/link.svg",
+  lock: "/icons/lock.svg",
+  project: "/icons/projects.svg",
+  delete: "/icons/delete.svg",
+};
+
 function SidebarChatIcon({ name, className = "h-4 w-4" }: { name: SidebarChatIconName; className?: string }) {
-  const common = { fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
-  const paths: Record<SidebarChatIconName, ReactNode> = {
-    pin: <><path {...common} d="M16 3 8 11"/><path {...common} d="m7 8 9 9"/><path {...common} d="m5 10 9-9 5 5-9 9"/><path {...common} d="m3 21 7-7"/></>,
-    rename: <><path {...common} d="M12 20h9"/><path {...common} d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></>,
-    share: <><circle {...common} cx="18" cy="5" r="2.5"/><circle {...common} cx="6" cy="12" r="2.5"/><circle {...common} cx="18" cy="19" r="2.5"/><path {...common} d="m8.3 10.8 7.4-4.5M8.3 13.2l7.4 4.5"/></>,
-    link: <><path {...common} d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path {...common} d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></>,
-    lock: <><rect {...common} x="4" y="10" width="16" height="11" rx="2"/><path {...common} d="M8 10V7a4 4 0 1 1 8 0v3"/><path {...common} d="M12 14v3"/></>,
-    project: <><path {...common} d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/><path {...common} d="M3 10h18"/></>,
-    delete: <><path {...common} d="M4 7h16"/><path {...common} d="M10 11v6M14 11v6"/><path {...common} d="m6 7 1 13h10l1-13M9 7V4h6v3"/></>,
-  };
-  return <svg viewBox="0 0 24 24" aria-hidden="true" className={className} {...common}>{paths[name]}</svg>;
+  return (
+    <Image
+      src={SIDEBAR_CHAT_ICON_PATHS[name]}
+      alt=""
+      aria-hidden="true"
+      width={16}
+      height={16}
+      className={`scessaai-sidebar-action-icon ${className}`}
+      unoptimized
+    />
+  );
+}
+
+function deriveChatTopicTitle(prompt: string): string {
+  const firstSentence = String(prompt || "")
+    .replace(/@[\w-]+/g, " ")
+    .split(/\n|(?<=[.!?])\s+/)[0]
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let topic = firstSentence
+    .replace(/^(?:please\s+)?(?:can you|could you|would you|will you|tell me|explain|describe|what is|what are|who is|who are|when is|where is|why is|why are|how does|how do|how can|how to|compare|difference between|make|create|build|write|draft|generate|show me|give me|help me(?:\s+with)?|find|search for)\s+/i, "")
+    .replace(/^(?:please|kindly|compare|explain|describe|build|create|make|write|draft|generate|show me|give me|about|difference between)\s+/i, "")
+    .replace(/\b(?:in detail|step by step|in simple words|with examples|for me|please)\b/gi, " ")
+    .replace(/[?!.,:;]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!topic) topic = firstSentence;
+  if (!topic) return "New chat";
+
+  // Keep a topic-like phrase rather than a full sentence in the chat list/header.
+  const words = topic.split(" ");
+  if (words.length > 7) {
+    const stopWords = new Set(["a", "an", "the", "is", "are", "was", "were", "for", "to", "of", "in", "on", "and", "or", "with", "from", "by", "about", "please", "me", "my", "your", "you", "can", "could", "would", "should", "what", "how", "why", "when", "where"]);
+    const compact = words.filter((word, index) => index === 0 || !stopWords.has(word.toLowerCase()));
+    topic = compact.slice(0, 6).join(" ");
+  }
+
+  if (topic.length > 48) {
+    topic = `${topic.slice(0, 45).replace(/\s+\S*$/, "").trim()}…`;
+  }
+
+  return topic.charAt(0).toLocaleUpperCase() + topic.slice(1);
 }
 
 function createChatLockSalt(): string {
@@ -433,8 +578,8 @@ interface ModelOption {
   id: string;
   name: string;
   provider: string;
-  type: "mode" | "model";
-  mode?: string;
+  type: "model";
+  isFree?: boolean;
 }
 
 const SCESSAAI_BADGE_RING_PATH = "M1051.1 803.3 L1067.9 795.3 L1083.9 785.7 L1098.8 774.6 L1112.6 762.1 L1125.0 748.3 L1136.1 733.3 L1145.7 717.4 L1153.6 700.5 L1159.9 683.0 L1164.4 665.0 L1167.1 646.6 L1168.0 628.0 L1167.1 609.4 L1164.4 591.0 L1159.9 573.0 L1153.6 555.5 L1145.7 538.6 L1136.1 522.7 L1125.0 507.7 L1112.6 493.9 L1098.8 481.4 L1083.9 470.3 L1067.9 460.7 L1051.1 452.7 L1051.1 452.7 L1057.4 435.2 L1061.9 417.2 L1064.6 398.7 L1065.4 380.2 L1064.5 361.6 L1061.8 343.2 L1057.2 325.2 L1050.9 307.6 L1043.0 290.8 L1033.4 274.9 L1022.3 259.9 L1009.8 246.2 L996.1 233.7 L981.1 222.6 L965.2 213.0 L948.4 205.1 L930.8 198.8 L912.8 194.2 L894.4 191.5 L875.8 190.6 L857.3 191.4 L838.8 194.1 L820.8 198.6 L803.3 204.9 L803.3 204.9 L795.3 188.1 L785.7 172.1 L774.6 157.2 L762.1 143.4 L748.3 131.0 L733.3 119.9 L717.4 110.3 L700.5 102.4 L683.0 96.1 L665.0 91.6 L646.6 88.9 L628.0 88.0 L609.4 88.9 L591.0 91.6 L573.0 96.1 L555.5 102.4 L538.6 110.3 L522.7 119.9 L507.7 131.0 L493.9 143.4 L481.4 157.2 L470.3 172.1 L460.7 188.1 L452.7 204.9 L452.7 204.9 L435.2 198.6 L417.2 194.1 L398.7 191.4 L380.2 190.6 L361.6 191.5 L343.2 194.2 L325.2 198.8 L307.6 205.1 L290.8 213.0 L274.9 222.6 L259.9 233.7 L246.2 246.2 L233.7 259.9 L222.6 274.9 L213.0 290.8 L205.1 307.6 L198.8 325.2 L194.2 343.2 L191.5 361.6 L190.6 380.2 L191.4 398.7 L194.1 417.2 L198.6 435.2 L204.9 452.7 L204.9 452.7 L188.1 460.7 L172.1 470.3 L157.2 481.4 L143.4 493.9 L131.0 507.7 L119.9 522.7 L110.3 538.6 L102.4 555.5 L96.1 573.0 L91.6 591.0 L88.9 609.4 L88.0 628.0 L88.9 646.6 L91.6 665.0 L96.1 683.0 L102.4 700.5 L110.3 717.4 L119.9 733.3 L131.0 748.3 L143.4 762.1 L157.2 774.6 L172.1 785.7 L188.1 795.3 L204.9 803.3 L204.9 803.3 L198.6 820.8 L194.1 838.8 L191.4 857.3 L190.6 875.8 L191.5 894.4 L194.2 912.8 L198.8 930.8 L205.1 948.4 L213.0 965.2 L222.6 981.1 L233.7 996.1 L246.2 1009.8 L259.9 1022.3 L274.9 1033.4 L290.8 1043.0 L307.6 1050.9 L325.2 1057.2 L343.2 1061.8 L361.6 1064.5 L380.2 1065.4 L398.7 1064.6 L417.2 1061.9 L435.2 1057.4 L452.7 1051.1 L452.7 1051.1 L460.7 1067.9 L470.3 1083.9 L481.4 1098.8 L493.9 1112.6 L507.7 1125.0 L522.7 1136.1 L538.6 1145.7 L555.5 1153.6 L573.0 1159.9 L591.0 1164.4 L609.4 1167.1 L628.0 1168.0 L646.6 1167.1 L665.0 1164.4 L683.0 1159.9 L700.5 1153.6 L717.4 1145.7 L733.3 1136.1 L748.3 1125.0 L762.1 1112.6 L774.6 1098.8 L785.7 1083.9 L795.3 1067.9 L803.3 1051.1 L803.3 1051.1 L820.8 1057.4 L838.8 1061.9 L857.3 1064.6 L875.8 1065.4 L894.4 1064.5 L912.8 1061.8 L930.8 1057.2 L948.4 1050.9 L965.2 1043.0 L981.1 1033.4 L996.1 1022.3 L1009.8 1009.8 L1022.3 996.1 L1033.4 981.1 L1043.0 965.2 L1050.9 948.4 L1057.2 930.8 L1061.8 912.8 L1064.5 894.4 L1065.4 875.8 L1064.6 857.3 L1061.9 838.8 L1057.4 820.8 L1051.1 803.3 Z";
@@ -465,30 +610,6 @@ const GENERATION_STATUS_PHRASES: Record<
     "Polishing the answer",
   ],
 };
-
-const productModes: ModelOption[] = [
-  {
-    id: "mode:vision-pro",
-    name: "Vision Pro",
-    provider: "ScessaAI",
-    type: "mode",
-    mode: "vision-pro",
-  },
-  {
-    id: "mode:vision-pro-x",
-    name: "Vision Pro X",
-    provider: "ScessaAI",
-    type: "mode",
-    mode: "vision-pro-x",
-  },
-  {
-    id: "mode:vision-pro-x1",
-    name: "Vision Pro X1",
-    provider: "ScessaAI",
-    type: "mode",
-    mode: "vision-pro-x1",
-  },
-];
 
 function getRandomGreeting(previous?: string) {
   const available = greetings.filter((item) => item !== previous);
@@ -577,8 +698,10 @@ async function fetchAllowedModels(signal?: AbortSignal) {
         return false;
       }
 
-      return ALLOWED_PROVIDERS.has(
-        getModelProvider(model as OpenRouterModel),
+      const normalizedModel = model as OpenRouterModel;
+      return (
+        ALLOWED_PROVIDERS.has(getModelProvider(normalizedModel)) &&
+        isSelectableChatModel(normalizedModel)
       );
     },
   );
@@ -921,7 +1044,7 @@ function IconButton({
       data-scessaai-tooltip={alt}
       data-scessaai-tooltip-side={tooltipSide}
       onClick={onClick}
-      className="scessaai-sidebar-hover-bubble group flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent transition-all duration-200"
+      className="scessaai-sidebar-hover-bubble group flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] border border-transparent bg-transparent transition-all duration-200"
     >
       <Image
         src={src}
@@ -952,12 +1075,11 @@ function MessageActionButton({
       type="button"
       aria-label={label}
       aria-pressed={active ? true : undefined}
-      title={label}
       data-scessaai-tooltip={label}
       data-scessaai-tooltip-side="top"
       disabled={disabled}
       onClick={onClick}
-      className={`scessaai-message-action-button flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-transparent transition-all duration-150 ${active ? "is-active" : ""}`}
+      className={`scessaai-message-action-button flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-transparent transition-all duration-150 ${active ? "is-active" : ""}`}
     >
       <Image
         src={src}
@@ -986,7 +1108,7 @@ function SidebarIconButton({
       data-scessaai-tooltip={alt}
       data-scessaai-tooltip-side="right"
       onClick={onClick}
-      className="scessaai-sidebar-hover-bubble group flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent transition-all duration-200"
+      className="scessaai-sidebar-hover-bubble group flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] border border-transparent bg-transparent transition-all duration-200"
     >
       <Image
         src={src}
@@ -1199,7 +1321,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
   const [selectedModelId, setSelectedModelId] =
-    useState("mode:vision-pro");
+    useState(DEFAULT_FREE_MODEL_ID);
 
   const [availableModels, setAvailableModels] =
     useState<OpenRouterModel[]>([]);
@@ -1225,7 +1347,27 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [chatMenuOpenId, setChatMenuOpenId] = useState<number | null>(null);
   const [chatMenuPosition, setChatMenuPosition] = useState<{ top: number; left: number } | null>(null);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState("");
+  const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
+  const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const chatSearchSheetRef = useRef<HTMLDivElement | null>(null);
+  const chatHistorySheetRef = useRef<HTMLDivElement | null>(null);
+  const [editingChatId, setEditingChatId] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const skipRenameBlurCommitRef = useRef(false);
+  const activeChatForHeader = recentChats.find((chat) => chat.id === activeChatId) ?? null;
   const chatMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (editingChatId === null) return;
+    const frame = window.requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingChatId]);
   const [greeting, setGreeting] = useState(greetings[0]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationStatus, setGenerationStatus] = useState<"thinking" | "searching" | "generating">("thinking");
@@ -1264,6 +1406,9 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const [accountSwitching, setAccountSwitching] = useState(false);
   const [addAccountLoading, setAddAccountLoading] = useState(false);
   const [logoutLoading, setLogoutLoading] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const [logoutTargetAccount, setLogoutTargetAccount] = useState<StoredAccount | null>(null);
   const [isConversationAtBottom, setIsConversationAtBottom] =
     useState(true);
 
@@ -1286,11 +1431,6 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   >(new Map());
   const generationAbortRef = useRef<AbortController | null>(null);
   const pendingSwitchUidRef = useRef<string | null>(null);
-  const greetingBadgeRef = useRef<SVGGElement | null>(null);
-  const greetingBadgeAnimationRef = useRef<Animation | null>(null);
-  const greetingBadgeStopFrameRef = useRef<number | null>(null);
-  const greetingBadgeAngleRef = useRef(0);
-
   const navigateToView = (view: "chat" | "images" | "plugins" | "library" | "projects") => {
     const targetPaths: Record<typeof view, string> = {
       chat: "/chat",
@@ -1308,88 +1448,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     }
   };
 
-  const getGreetingBadgeAngle = () => {
-    const badge = greetingBadgeRef.current;
-    if (!badge) return greetingBadgeAngleRef.current;
-
-    const transform = window.getComputedStyle(badge).transform;
-    if (!transform || transform === "none") return greetingBadgeAngleRef.current;
-
-    try {
-      const matrix = new DOMMatrixReadOnly(transform);
-      return (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI;
-    } catch {
-      return greetingBadgeAngleRef.current;
-    }
-  };
-
-  const startGreetingBadgeSpin = () => {
-    const badge = greetingBadgeRef.current;
-    if (!badge || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-
-    if (greetingBadgeStopFrameRef.current !== null) {
-      cancelAnimationFrame(greetingBadgeStopFrameRef.current);
-      greetingBadgeStopFrameRef.current = null;
-    }
-
-    const runningAnimation = greetingBadgeAnimationRef.current;
-    if (runningAnimation) {
-      // Pointer re-entered while the badge was easing to a stop: resume smoothly.
-      runningAnimation.playbackRate = 1;
-      return;
-    }
-
-    const startAngle = greetingBadgeAngleRef.current;
-    greetingBadgeAnimationRef.current = badge.animate(
-      [
-        { transform: `rotate(${startAngle}deg)` },
-        { transform: `rotate(${startAngle + 360}deg)` },
-      ],
-      { duration: 3200, iterations: Infinity, easing: "linear" },
-    );
-  };
-
-  const stopGreetingBadgeSpin = () => {
-    const badge = greetingBadgeRef.current;
-    const animation = greetingBadgeAnimationRef.current;
-    if (!badge || !animation) return;
-
-    if (greetingBadgeStopFrameRef.current !== null) {
-      cancelAnimationFrame(greetingBadgeStopFrameRef.current);
-    }
-
-    let startedAt: number | null = null;
-    const decelerationDuration = 1100;
-    const initialRate = Math.max(0.01, animation.playbackRate || 1);
-
-    const decelerate = (now: number) => {
-      if (startedAt === null) startedAt = now;
-      const progress = Math.min(1, (now - startedAt) / decelerationDuration);
-      // Quadratic ease-out on angular velocity: it keeps moving, then gently settles.
-      animation.playbackRate = initialRate * Math.pow(1 - progress, 2);
-
-      if (progress < 1) {
-        greetingBadgeStopFrameRef.current = requestAnimationFrame(decelerate);
-        return;
-      }
-
-      const finalAngle = getGreetingBadgeAngle();
-      greetingBadgeAngleRef.current = finalAngle;
-      badge.style.transform = `rotate(${finalAngle}deg)`;
-      animation.cancel();
-      greetingBadgeAnimationRef.current = null;
-      greetingBadgeStopFrameRef.current = null;
-    };
-
-    greetingBadgeStopFrameRef.current = requestAnimationFrame(decelerate);
-  };
-
   useEffect(() => {
     return () => {
-      if (greetingBadgeStopFrameRef.current !== null) {
-        cancelAnimationFrame(greetingBadgeStopFrameRef.current);
-      }
-      greetingBadgeAnimationRef.current?.cancel();
       if (switchAccountCloseTimerRef.current) clearTimeout(switchAccountCloseTimerRef.current);
       if (profileHelpCloseTimerRef.current) clearTimeout(profileHelpCloseTimerRef.current);
     };
@@ -1422,38 +1482,54 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     type: "model",
   }));
 
-  const modelOptions = [...productModes, ...remoteModelOptions];
+  const curatedRemoteModels: ModelOption[] = MODEL_PROVIDER_GROUPS.flatMap((provider) => {
+    const providerModels = remoteModelOptions.filter(
+      (model) => model.provider === provider.id && model.id !== DEFAULT_FREE_MODEL_ID,
+    );
+    const patterns = BEST_MODEL_PATTERNS[provider.id] || [];
+    const selected: ModelOption[] = [];
+    const selectedIds = new Set<string>();
 
-  const selectedModel =
-    modelOptions.find((model) => model.id === selectedModelId) ??
-    productModes[0];
+    for (const pattern of patterns) {
+      const match = providerModels.find((model) =>
+        !selectedIds.has(model.id) && pattern.test(`${model.name} ${model.id}`),
+      );
+      if (match) {
+        selected.push(match);
+        selectedIds.add(match.id);
+      }
+      if (selected.length === 5) break;
+    }
 
-  const normalizedModelSearch = modelSearch.trim().toLowerCase();
-
-  const featuredRemoteModels = remoteModelOptions.filter((model) => {
-    const pattern = FEATURED_MODEL_PATTERNS[model.provider];
-    return Boolean(pattern && pattern.test(model.name));
+    return selected;
   });
 
-  const filteredProductModes = productModes.filter((model) =>
-    [model.name, model.id, model.mode ?? "", model.provider].some((value) =>
-      value.toLowerCase().includes(normalizedModelSearch),
-    ),
-  );
+  const freeModelOption =
+    remoteModelOptions.find((model) => model.id === DEFAULT_FREE_MODEL_ID) ||
+    DEFAULT_FREE_MODEL_OPTION;
+  const modelOptions = [freeModelOption, ...curatedRemoteModels];
+  const selectedModel =
+    modelOptions.find((model) => model.id === selectedModelId) ?? freeModelOption;
 
-  const filteredRemoteModels = featuredRemoteModels.filter((model) => {
-    if (!normalizedModelSearch) return true;
+  const normalizedModelSearch = modelSearch.trim().toLowerCase();
+  const matchesModelSearch = (model: ModelOption) => {
     const providerName = formatProviderName(model.provider);
     return [model.name, model.provider, providerName, model.id].some((value) =>
       value.toLowerCase().includes(normalizedModelSearch),
     );
-  });
+  };
+  const filteredFreeModel = matchesModelSearch(freeModelOption)
+    ? freeModelOption
+    : null;
+  const filteredRemoteModels = curatedRemoteModels.filter(matchesModelSearch);
 
-  const filteredSunoModels = SUNO_MODEL_OPTIONS.filter((model) =>
-    [model.name, model.provider, model.id].some((value) =>
-      value.toLowerCase().includes(normalizedModelSearch),
-    ),
-  );
+  useEffect(() => {
+    if (modelCatalogueLoading) return;
+    const selectableModelIds = new Set(modelOptions.map((model) => model.id));
+    if (!selectableModelIds.has(selectedModelId)) {
+      setSelectedModelId(DEFAULT_FREE_MODEL_ID);
+    }
+  }, [modelCatalogueLoading, selectedModelId, availableModels]);
 
   // --------------------------------------------------
   // Firebase authentication — observe the selected account's Auth instance
@@ -1551,18 +1627,29 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
               const restoredMessages = Array.isArray(workspace?.messages) ? workspace.messages : [];
               const restoredChats = Array.isArray(workspace?.recentChats) ? workspace.recentChats : [];
+              let restoredPinnedCount = 0;
+              const normalizedRestoredChats = restoredChats.map((chat) => {
+                if (!chat.pinned) return chat;
+                if (restoredPinnedCount >= 10) return { ...chat, pinned: false };
+                restoredPinnedCount += 1;
+                return chat;
+              });
               const restoredActiveChatId = typeof workspace?.activeChatId === "number"
                 ? workspace.activeChatId
-                : (restoredMessages.length > 0 ? restoredChats[0]?.id ?? null : null);
+                : (restoredMessages.length > 0 ? normalizedRestoredChats[0]?.id ?? null : null);
               setMessages(restoredMessages);
               setActiveChatId(restoredActiveChatId);
-              setRecentChats(restoredChats.map((chat) => (
+              setRecentChats(normalizedRestoredChats.map((chat) => (
                 chat.id === restoredActiveChatId && !Array.isArray(chat.messages)
                   ? { ...chat, messages: restoredMessages }
                   : chat
               )));
               if (typeof workspace?.selectedModelId === "string") {
-                setSelectedModelId(workspace.selectedModelId);
+                setSelectedModelId(
+                  workspace.selectedModelId.startsWith("mode:")
+                    ? DEFAULT_FREE_MODEL_ID
+                    : workspace.selectedModelId,
+                );
               }
               if ([0, 1, 2, 3].includes(workspace?.powerLevel as number)) {
                 setPowerLevel(workspace!.powerLevel as PowerLevel);
@@ -1579,6 +1666,9 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             setProfileMenuOpen(false);
             setSwitchAccountsOpen(false);
             setLogoutLoading(false);
+            setLogoutConfirmOpen(false);
+            setLogoutTargetAccount(null);
+            setLogoutError("");
             setAddAccountLoading(false);
             setMessages([]);
             setRecentChats([]);
@@ -1747,7 +1837,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     const account: StoredAccount = {
       uid: user.uid,
       providerId: provider?.providerId ?? "password",
-      displayName: user.displayName ?? "ScessaAI user",
+      displayName: user.displayName ?? "Scessa user",
       email: user.email ?? "",
       photoURL: user.photoURL ?? provider?.photoURL ?? null,
       authAppName: activeAuthAppName,
@@ -1778,6 +1868,15 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       const target = event.target;
 
       if (!(target instanceof Node)) return;
+
+      if (chatSearchSheetRef.current && !chatSearchSheetRef.current.contains(target)) {
+        const searchTrigger = (target as Element).closest?.('[aria-label="Search"]');
+        if (!searchTrigger) setChatSearchOpen(false);
+      }
+      if (chatHistorySheetRef.current && !chatHistorySheetRef.current.contains(target)) {
+        const chatsTrigger = (target as Element).closest?.('[aria-label="Chats"]');
+        if (!chatsTrigger) setChatHistoryOpen(false);
+      }
 
       if (
         messageMenuRef.current &&
@@ -2390,7 +2489,24 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
   const handleNewChat = () => {
     navigateToView("chat");
+
+    // A shared-chat deep link may leave ?chat=<id> on /chat. The restore effect
+    // watches that parameter and would otherwise reopen the previous chat
+    // immediately after this reset. Remove only the chat parameter, preserving
+    // any unrelated query parameters and the current URL hash.
+    const nextUrl = new URL(window.location.href);
+    if (nextUrl.searchParams.has("chat")) {
+      nextUrl.searchParams.delete("chat");
+      window.history.replaceState(
+        { ...(window.history.state ?? {}), ScessaAIView: "chat" },
+        "",
+        `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+      );
+    }
+
     cancelActiveGeneration();
+    pendingPromptScrollIdRef.current = null;
+    suppressConversationScrollRef.current = false;
 
     setMessages([]);
     setActiveChatId(null);
@@ -2400,10 +2516,19 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     setSelectedPlusOptions([]);
     clearSelectedAttachments();
     setIsGenerating(false);
+    setGenerationStatus("thinking");
+    setGenerationPhraseIndex(0);
     setVoiceActive(false);
     setMessageMenuOpen(false);
+    setMessageMoreMenuId(null);
+    setMessageSourcesMenuId(null);
     setPlusMenuOpen(false);
     setModelMenuOpen(false);
+    setChatSearchOpen(false);
+    setChatHistoryOpen(false);
+    setChatSearchQuery("");
+    setEditingChatId(null);
+    setRenameDraft("");
     setProfileMenuOpen(false);
     setSwitchAccountsOpen(false);
     setGreeting((previous) => getRandomGreeting(previous));
@@ -2500,7 +2625,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
     const selectedOption =
       modelOptions.find((model) => model.id === selectedModelId) ??
-      productModes[0];
+      freeModelOption;
 
     const controller = new AbortController();
     generationAbortRef.current = controller;
@@ -2513,12 +2638,12 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     };
 
     if (previousMessages.length === 0) {
-      const titleSource = rawText || attachmentNames.join(", ") || "New chat";
+      const titleSource = deriveChatTopicTitle(rawText || attachmentNames.join(", ") || "New chat");
       setActiveChatId(userMessage.id);
       setRecentChats((previous) => [
         {
           id: userMessage.id,
-          title: titleSource.length > 42 ? `${titleSource.slice(0, 42)}...` : titleSource,
+          title: titleSource,
           group: "Today",
           messages: [],
         },
@@ -2594,10 +2719,10 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         stream: true,
       };
 
-      const requestBody =
-        selectedOption.type === "mode"
-          ? { mode: selectedOption.mode, ...sharedRequestFields }
-          : { model: selectedOption.id, ...sharedRequestFields };
+      const requestBody = {
+        model: selectedOption.id,
+        ...sharedRequestFields,
+      };
 
       const response = await fetch(`${BACKEND_URL}/api/chat`, {
         method: "POST",
@@ -2626,7 +2751,10 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         const decoder = new TextDecoder();
         let buffer = "";
         let eventName = "message";
-        let completed: ChatApiPayload | null = null;
+        // Keep streamed completion data in a mutable holder. TypeScript does not
+        // track assignments made from the nested SSE event callback when a local
+        // variable is initialized to null, which otherwise narrows it to never.
+        const streamResult: { completed?: ChatApiPayload } = {};
         let streamError = "";
 
         const handleStreamEvent = (name: string, dataText: string) => {
@@ -2651,12 +2779,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           }
 
           if (name === "complete") {
-            completed = data as ChatApiPayload;
+            streamResult.completed = data as ChatApiPayload;
+            const completedPayload = streamResult.completed;
             const sourceList = Array.isArray(data.sources)
               ? data.sources.filter((item): item is WebSource => Boolean(item && typeof item === "object" && typeof (item as WebSource).url === "string" && /^https?:\/\//i.test((item as WebSource).url))).slice(0, 12)
               : [];
             setMessages((current) => current.map((item) => item.id === assistantMessageId
-              ? { ...item, text: typeof completed?.reply === "string" ? completed.reply : item.text, sources: sourceList, isStreaming: false }
+              ? { ...item, text: typeof completedPayload?.reply === "string" ? completedPayload.reply : item.text, sources: sourceList, isStreaming: false }
               : item));
             return;
           }
@@ -2688,7 +2817,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
         if (controller.signal.aborted) return;
         if (streamError) throw new Error(streamError);
-        if (!completed?.success || typeof completed.reply !== "string" || !completed.reply.trim()) {
+        const completedPayload = streamResult.completed;
+        if (!completedPayload?.success || typeof completedPayload.reply !== "string" || !completedPayload.reply.trim()) {
           throw new Error("The backend stream ended before a complete AI response arrived.");
         }
       } else {
@@ -2717,7 +2847,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       const errorText =
         error instanceof Error
           ? error.message
-          : "Unable to connect to ScessaAI.";
+          : "Unable to connect to Scessa.";
 
       setMessages((previous) => {
         const hasPlaceholder = previous.some((item) => item.id === assistantMessageId);
@@ -2755,7 +2885,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const handleShareMessage = async (text: string) => {
     if (typeof navigator.share === "function") {
       try {
-        await navigator.share({ title: "ScessaAI message", text });
+        await navigator.share({ title: "Scessa message", text });
         return;
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") return;
@@ -2801,7 +2931,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
     const branchMessages = messages.slice(0, messageIndex + 1);
     const lastUserMessage = [...branchMessages].reverse().find((message) => message.role === "user");
-    const branchTitleSource = lastUserMessage?.text || "New chat branch";
+    const branchTitleSource = deriveChatTopicTitle(lastUserMessage?.text || "New chat branch");
     const branchId = Date.now();
 
     cancelActiveGeneration();
@@ -2812,7 +2942,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     setRecentChats((previous) => [
       {
         id: branchId,
-        title: `Branch: ${branchTitleSource.length > 34 ? `${branchTitleSource.slice(0, 34)}...` : branchTitleSource}`,
+        title: `Branch: ${branchTitleSource}`,
         group: "Today",
         messages: branchMessages,
       },
@@ -2831,26 +2961,26 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     requestAnimationFrame(() => scrollConversationToBottom("smooth"));
   };
 
-  const openRecentChat = async (chat: RecentChat) => {
+  const openRecentChat = async (chat: RecentChat): Promise<boolean> => {
     if (chat.isLocked && chat.lockSalt && chat.lockHash) {
       const passphrase = window.prompt("This chat is locked. Enter its passphrase to open it:");
-      if (passphrase === null) return;
+      if (passphrase === null) return false;
       try {
         const suppliedHash = await hashChatLockPassphrase(passphrase, chat.lockSalt);
         if (suppliedHash !== chat.lockHash) {
           window.alert("That passphrase is not correct.");
-          return;
+          return false;
         }
       } catch (error) {
         console.error("Could not verify this chat lock:", error);
         window.alert("Chat lock verification is unavailable in this browser.");
-        return;
+        return false;
       }
     }
 
     if (!Array.isArray(chat.messages)) {
       window.alert("This older chat does not have a saved message history on this device yet.");
-      return;
+      return false;
     }
 
     cancelActiveGeneration();
@@ -2870,25 +3000,91 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     setIsConversationAtBottom(true);
     window.history.replaceState({ ScessaAIView: "chat" }, "", `/chat?chat=${chat.id}`);
     requestAnimationFrame(() => scrollConversationToBottom("smooth"));
+    return true;
   };
 
   const toggleRecentChatPin = (chatId: number) => {
-    setRecentChats((previous) => previous.map((chat) => chat.id === chatId ? { ...chat, pinned: !chat.pinned } : chat));
+    const targetChat = recentChats.find((chat) => chat.id === chatId);
+    if (!targetChat) return;
+
+    if (!targetChat.pinned && recentChats.filter((chat) => chat.pinned).length >= 10) {
+      window.alert("You can pin a maximum of 10 chats.");
+      setChatMenuOpenId(null);
+      setChatMenuPosition(null);
+      return;
+    }
+
+    setRecentChats((previous) =>
+      previous.map((chat) =>
+        chat.id === chatId ? { ...chat, pinned: !chat.pinned } : chat,
+      ),
+    );
     setChatMenuOpenId(null);
     setChatMenuPosition(null);
   };
 
   const renameRecentChat = (chat: RecentChat) => {
-    const nextTitle = window.prompt("Rename chat", chat.title);
-    if (nextTitle === null) return;
-    const trimmed = nextTitle.trim();
-    if (!trimmed) {
-      window.alert("Chat name cannot be empty.");
+    const beginHeaderRename = () => {
+      skipRenameBlurCommitRef.current = false;
+      setRenameDraft(chat.title);
+      setEditingChatId(chat.id);
+      setChatMenuOpenId(null);
+      setChatMenuPosition(null);
+      setChatSearchOpen(false);
+      setChatHistoryOpen(false);
+    };
+
+    // The title editor lives only in the page header. If another chat is
+    // selected from a history/search sheet, load it first and edit it there.
+    if (activeChatId !== chat.id) {
+      void openRecentChat(chat).then((opened) => {
+        if (opened) beginHeaderRename();
+      });
       return;
     }
-    setRecentChats((previous) => previous.map((item) => item.id === chat.id ? { ...item, title: trimmed } : item));
-    setChatMenuOpenId(null);
-    setChatMenuPosition(null);
+    beginHeaderRename();
+  };
+
+  const commitRecentChatRename = (chatId: number) => {
+    if (skipRenameBlurCommitRef.current) {
+      skipRenameBlurCommitRef.current = false;
+      return;
+    }
+    const trimmed = renameDraft.trim();
+    if (trimmed) {
+      setRecentChats((previous) => previous.map((item) => item.id === chatId ? { ...item, title: trimmed } : item));
+    }
+    setEditingChatId(null);
+    setRenameDraft("");
+  };
+
+  const cancelRecentChatRename = () => {
+    skipRenameBlurCommitRef.current = true;
+    setEditingChatId(null);
+    setRenameDraft("");
+  };
+
+  const openChatSearchSheet = () => {
+    setChatHistoryOpen(false);
+    setChatSearchQuery("");
+    setChatSearchOpen(true);
+    requestAnimationFrame(() => chatSearchInputRef.current?.focus());
+  };
+
+  const openChatHistorySheet = () => {
+    setChatSearchOpen(false);
+    setChatHistoryOpen(true);
+  };
+
+  const closeChatSheets = () => {
+    setChatSearchOpen(false);
+    setChatHistoryOpen(false);
+    setChatSearchQuery("");
+  };
+
+  const openChatFromSheet = async (chat: RecentChat) => {
+    const opened = await openRecentChat(chat);
+    if (opened) closeChatSheets();
   };
 
   const getRecentChatLink = (chat: RecentChat) => `${window.location.origin}/chat?chat=${chat.id}`;
@@ -2909,7 +3105,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     const link = getRecentChatLink(chat);
     try {
       if (typeof navigator.share === "function") {
-        await navigator.share({ title: chat.title, text: `Open this ScessaAI chat: ${chat.title}`, url: link });
+        await navigator.share({ title: chat.title, text: `Open this Scessa chat: ${chat.title}`, url: link });
       } else {
         await navigator.clipboard.writeText(link);
         window.alert("Chat link copied. You can share it now.");
@@ -3227,45 +3423,6 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     }
   };
 
-  const handleRemoveAccount = async (account: StoredAccount) => {
-    if (account.uid === user?.uid || accountSwitching || logoutLoading || addAccountLoading) {
-      return;
-    }
-
-    setAccountSwitchError("");
-    try {
-      const appName = account.authAppName || (
-        auth.currentUser?.uid === account.uid
-          ? DEFAULT_AUTH_APP_NAME
-          : createAccountAuthAppName(account.uid)
-      );
-      const accountAuth = getAuthForAppName(appName);
-      const sessionUser = await waitForInitialAuthUser(accountAuth);
-
-      // Only sign out the matching saved account; never sign out a different UID.
-      if (sessionUser?.uid === account.uid) {
-        await signOut(accountAuth);
-      }
-
-      setStoredAccounts((previous) => {
-        const next = previous.filter((item) => item.uid !== account.uid);
-        try {
-          localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
-        } catch {
-          // The account is removed from the current in-memory switcher as well.
-        }
-        return next;
-      });
-    } catch (error) {
-      console.error("Could not remove the saved ScessaAI account session:", error);
-      setAccountSwitchError(
-        error instanceof Error
-          ? error.message
-          : "Could not remove this account session. Please try again.",
-      );
-    }
-  };
-
   const handleAddAccount = async () => {
     if (addAccountLoading || logoutLoading || accountSwitching) return;
 
@@ -3303,35 +3460,75 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     }
   };
 
+  const openLogoutConfirmation = (account: StoredAccount) => {
+    if (logoutLoading || accountSwitching || addAccountLoading) return;
+    setLogoutTargetAccount(account);
+    setLogoutError("");
+    setProfileHelpOpen(false);
+    setSwitchAccountsOpen(false);
+    setProfileMenuOpen(false);
+    setLogoutConfirmOpen(true);
+  };
+
   const handleLogout = async () => {
-    if (!user || logoutLoading || addAccountLoading || accountSwitching) return;
+    const targetAccount = logoutTargetAccount;
+    if (!targetAccount || logoutLoading || addAccountLoading || accountSwitching) return;
 
     setLogoutLoading(true);
+    setLogoutError("");
     setSwitchAccountsOpen(false);
     setMessageMenuOpen(false);
     setPlusMenuOpen(false);
     setModelMenuOpen(false);
 
     try {
-      await signOut(activeAuth);
+      if (targetAccount.uid === user?.uid) {
+        await signOut(activeAuth);
+        setStoredAccounts((previous) => {
+          const next = previous.filter((item) => item.uid !== targetAccount.uid);
+          try {
+            localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
+          } catch {
+            // Firebase has already signed out the selected account.
+          }
+          return next;
+        });
+        // Only the selected account is signed out; other saved sessions remain.
+        window.dispatchEvent(
+          new CustomEvent("scessaai:logout", {
+            detail: { authAppName: activeAuthAppName },
+          }),
+        );
+        setLogoutLoading(false);
+        setLogoutConfirmOpen(false);
+        setLogoutTargetAccount(null);
+        setLogoutError("");
+        return;
+      }
+
+      // Sign out only the selected saved account's independent Firebase Auth session.
+      const appName = targetAccount.authAppName || createAccountAuthAppName(targetAccount.uid);
+      const targetAuth = getAuthForAppName(appName);
+      const sessionUser = await waitForInitialAuthUser(targetAuth);
+      if (sessionUser?.uid === targetAccount.uid) {
+        await signOut(targetAuth);
+      }
+
       setStoredAccounts((previous) => {
-        const next = previous.filter((item) => item.uid !== user.uid);
+        const next = previous.filter((item) => item.uid !== targetAccount.uid);
         try {
           localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
         } catch {
-          // Firebase has already signed out the selected account.
+          // Keep the in-memory account switcher accurate if local storage is unavailable.
         }
         return next;
       });
-      // Only the selected account is signed out; a second saved session remains.
-      // Tell the app-level opening flow to display the dedicated Login route.
-      window.dispatchEvent(
-        new CustomEvent("scessaai:logout", {
-          detail: { authAppName: activeAuthAppName },
-        }),
-      );
+      setLogoutLoading(false);
+      setLogoutConfirmOpen(false);
+      setLogoutTargetAccount(null);
     } catch (error) {
       console.error("Logout failed:", error);
+      setLogoutError(error instanceof Error ? error.message : "Could not log out. Please try again.");
       setLogoutLoading(false);
     }
   };
@@ -3368,6 +3565,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       switchAccountCloseTimerRef.current = null;
     }
 
+    setProfileHelpOpen(false);
     setSwitchAccountsOpen(true);
   };
 
@@ -3401,6 +3599,67 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     }, 180);
   };
 
+  const pinnedChats = recentChats.filter((chat) => Boolean(chat.pinned));
+  const unpinnedRecentChats = recentChats.filter((chat) => !chat.pinned);
+
+  const renderSidebarChatRow = (chat: RecentChat) => (
+    <div
+      key={chat.id}
+      className={[
+        "scessaai-chat-history-row group relative flex h-10 w-full min-w-0 items-center rounded-[13px] border border-transparent transition-colors duration-150",
+        activeChatId === chat.id ? "is-active" : "",
+      ].join(" ")}
+    >
+      <button
+        type="button"
+        onClick={() => void openRecentChat(chat)}
+        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-l-[13px] pl-3 pr-1 text-left text-[13px]"
+      >
+        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+        {chat.projectName ? <span className="max-w-[62px] shrink-0 truncate text-[10px] text-neutral-400">{chat.projectName}</span> : null}
+        {chat.isLocked ? <SidebarChatIcon name="lock" className="h-[13px] w-[13px] shrink-0 text-neutral-400" /> : null}
+      </button>
+      <button
+        type="button"
+        aria-label={chat.pinned ? `Unpin ${chat.title}` : `Pin ${chat.title}`}
+        data-scessaai-tooltip={chat.pinned ? "Unpin chat" : "Pin chat"}
+        data-scessaai-tooltip-side="right"
+        onClick={() => toggleRecentChatPin(chat.id)}
+        className={[
+          "flex h-8 w-7 shrink-0 items-center justify-center rounded-[9px] bg-transparent transition-colors",
+          chat.pinned ? "text-neutral-800 dark:text-neutral-100" : "text-neutral-400",
+        ].join(" ")}
+      >
+        <Image src="/icons/pin.svg" alt="" aria-hidden="true" width={15} height={15} className="scessaai-sidebar-action-icon h-[15px] w-[15px]" unoptimized />
+      </button>
+      <button
+        type="button"
+        aria-label={`More options for ${chat.title}`}
+        aria-haspopup="menu"
+        aria-expanded={chatMenuOpenId === chat.id}
+        data-scessaai-tooltip="Chat options"
+        data-scessaai-tooltip-side="right"
+        onClick={(event) => {
+          event.stopPropagation();
+          if (chatMenuOpenId === chat.id) {
+            setChatMenuOpenId(null);
+            setChatMenuPosition(null);
+            return;
+          }
+          const rect = event.currentTarget.getBoundingClientRect();
+          setChatMenuPosition({
+            top: Math.max(8, Math.min(rect.top - 8, window.innerHeight - 342)),
+            left: Math.min(rect.right + 8, window.innerWidth - 224),
+          });
+          setChatMenuOpenId(chat.id);
+        }}
+        className="mr-1 flex h-8 w-7 shrink-0 items-center justify-center rounded-[9px] bg-transparent text-neutral-400 transition-colors"
+      >
+        <Image src="/icons/more.svg" alt="" aria-hidden="true" width={17} height={17} className="scessaai-sidebar-action-icon h-[17px] w-[17px]" unoptimized />
+      </button>
+    </div>
+  );
+
   const actionState: "waveform" | "send" | "pause" =
     isGenerating
       ? "pause"
@@ -3410,6 +3669,12 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
   return (
     <main
+      onDragStartCapture={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest("img, svg, [role='img']")) {
+          event.preventDefault();
+        }
+      }}
       data-scessaai-appearance={appearance}
       className={`scessaai-app-root h-screen w-full overflow-hidden font-sans font-normal antialiased [&_button]:cursor-pointer [&_button:disabled]:cursor-not-allowed [&_input[type=range]]:cursor-pointer ${appearance === "dark" ? "bg-[#09090b] text-[#f4f4f5]" : "bg-white text-black"}`}
       style={{ backgroundColor: appearance === "dark" ? "#09090b" : "#ffffff", color: appearance === "dark" ? "#f4f4f5" : "#171717" }}
@@ -3419,6 +3684,124 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       onDrop={handleAppDrop}
     >
       <NotificationHost />
+
+      {/* Central chat search sheet */}
+      {chatSearchOpen && (
+        <div
+          className="fixed inset-0 z-[320] flex items-start justify-center bg-black/25 px-4 pt-[min(18vh,150px)] backdrop-blur-[2px]"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeChatSheets();
+          }}
+        >
+          <section
+            ref={chatSearchSheetRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search chats"
+            className="w-full max-w-[560px] overflow-hidden rounded-[20px] border shadow-[0_24px_80px_rgba(0,0,0,0.22)]"
+            style={appearance === "dark"
+              ? { backgroundColor: "#1d1d21", borderColor: "rgba(255,255,255,0.13)", color: "#f4f4f5" }
+              : { backgroundColor: "#ffffff", borderColor: "rgba(0,0,0,0.09)", color: "#171717" }}
+          >
+            <div className="flex items-center justify-between border-b border-black/[0.07] px-5 py-4 dark:border-white/[0.09]">
+              <div className="text-[15px] font-semibold">Search chats</div>
+              <button
+                type="button"
+                aria-label="Close search"
+                data-scessaai-tooltip="Close search"
+                data-scessaai-tooltip-side="bottom"
+                onClick={closeChatSheets}
+                className="flex h-8 w-8 items-center justify-center rounded-[10px] text-neutral-500 transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.09]"
+              >
+                <svg viewBox="0 0 24 24" fill="none" className="h-[17px] w-[17px]" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+              </button>
+            </div>
+            <div className="p-4">
+              <div className="flex h-11 items-center gap-3 rounded-[12px] border px-3" style={appearance === "dark" ? { background: "#26262b", borderColor: "#414148" } : { background: "#f7f7f8", borderColor: "#e5e5e7" }}>
+                <Image src="/icons/search.svg" alt="" width={18} height={18} className="h-[18px] w-[18px] opacity-60" unoptimized />
+                <input
+                  ref={chatSearchInputRef}
+                  type="search"
+                  value={chatSearchQuery}
+                  onChange={(event) => setChatSearchQuery(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === "Escape") closeChatSheets(); }}
+                  placeholder="Search your chats"
+                  aria-label="Search your chats"
+                  className="h-full min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-neutral-400"
+                />
+                {chatSearchQuery ? (
+                  <button type="button" aria-label="Clear search" data-scessaai-tooltip="Clear search" onClick={() => setChatSearchQuery("")} className="flex h-7 w-7 items-center justify-center rounded-[9px] text-neutral-500 hover:bg-black/[0.06] dark:hover:bg-white/[0.09]">
+                    <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+                  </button>
+                ) : null}
+              </div>
+              <div className="mt-3 max-h-[min(52vh,430px)] overflow-y-auto overscroll-contain">
+                {[...recentChats]
+                  .filter((chat) => chat.title.toLowerCase().includes(chatSearchQuery.trim().toLowerCase()))
+                  .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+                  .map((chat) => (
+                    <button
+                      key={chat.id}
+                      type="button"
+                      onClick={() => void openChatFromSheet(chat)}
+                      className="flex min-h-[44px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-[13px] transition-colors hover:bg-black/[0.055] dark:hover:bg-white/[0.09]"
+                    >
+                      <Image src="/icons/message-circle.svg" alt="" width={17} height={17} className="h-[17px] w-[17px] shrink-0 opacity-55" unoptimized />
+                      <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+                      {chat.pinned ? <Image src="/icons/pin.svg" alt="Pinned" width={14} height={14} className="h-[14px] w-[14px] shrink-0 opacity-55" unoptimized /> : null}
+                    </button>
+                  ))}
+                {recentChats.length === 0 ? <p className="px-3 py-8 text-center text-[13px] text-neutral-400">No chats yet</p> : null}
+                {recentChats.length > 0 && !recentChats.some((chat) => chat.title.toLowerCase().includes(chatSearchQuery.trim().toLowerCase())) ? <p className="px-3 py-8 text-center text-[13px] text-neutral-400">No matching chats</p> : null}
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Floating side sheet containing only the user's chat history */}
+      {chatHistoryOpen && (
+        <div className="fixed inset-0 z-[310]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeChatSheets(); }}>
+          <section
+            ref={chatHistorySheetRef}
+            role="dialog"
+            aria-modal="false"
+            aria-label="Your chats"
+            className="absolute left-[84px] top-[78px] flex max-h-[min(72vh,620px)] w-[min(340px,calc(100vw-104px))] flex-col overflow-hidden rounded-[18px] border shadow-[0_18px_58px_rgba(0,0,0,0.18)] max-[640px]:left-[64px] max-[640px]:top-[68px]"
+            style={appearance === "dark"
+              ? { backgroundColor: "#1d1d21", borderColor: "rgba(255,255,255,0.13)", color: "#f4f4f5" }
+              : { backgroundColor: "#ffffff", borderColor: "rgba(0,0,0,0.09)", color: "#171717" }}
+          >
+            <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-black/[0.07] px-4 dark:border-white/[0.09]">
+              <span className="text-[14px] font-semibold">Chats</span>
+              <button type="button" aria-label="Close chats" data-scessaai-tooltip="Close chats" data-scessaai-tooltip-side="right" onClick={closeChatSheets} className="flex h-8 w-8 items-center justify-center rounded-[10px] text-neutral-500 transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.09]">
+                <svg viewBox="0 0 24 24" fill="none" className="h-[17px] w-[17px]" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              {[...recentChats]
+                .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+                .map((chat) => (
+                  <button
+                    key={chat.id}
+                    type="button"
+                    onClick={() => void openChatFromSheet(chat)}
+                    className={[
+                      "flex min-h-[42px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-[13px] transition-colors",
+                      activeChatId === chat.id ? (appearance === "dark" ? "bg-white/[0.10]" : "bg-black/[0.055]") : "hover:bg-black/[0.055] dark:hover:bg-white/[0.09]",
+                    ].join(" ")}
+                  >
+                    <Image src="/icons/message-circle.svg" alt="" width={17} height={17} className="h-[17px] w-[17px] shrink-0 opacity-55" unoptimized />
+                    <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+                    {chat.pinned ? <Image src="/icons/pin.svg" alt="Pinned" width={14} height={14} className="h-[14px] w-[14px] shrink-0 opacity-55" unoptimized /> : null}
+                  </button>
+                ))}
+              {recentChats.length === 0 ? <p className="px-3 py-8 text-center text-[13px] text-neutral-400">No chats yet</p> : null}
+            </div>
+          </section>
+        </div>
+      )}
 
       {isFileDragActive && (
         <div className="pointer-events-none fixed inset-0 z-[240] flex items-center justify-center p-3 sm:p-5">
@@ -3471,23 +3854,23 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       <style jsx global>{`
         /* Keep only a subtle top fade; no separate header panel or blur layer. */
         .scessaai-conversation-fade {
-          height: 56px;
+          height: 96px;
           pointer-events: none;
           transition: opacity 180ms ease, background 180ms ease;
         }
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-conversation-fade {
           background: linear-gradient(
             180deg,
-            rgba(255, 255, 255, 0.24) 0%,
-            rgba(255, 255, 255, 0.10) 54%,
+            rgba(255, 255, 255, 0.58) 0%,
+            rgba(255, 255, 255, 0.27) 48%,
             rgba(255, 255, 255, 0) 100%
           );
         }
         .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-conversation-fade {
           background: linear-gradient(
             180deg,
-            rgba(9, 9, 11, 0.26) 0%,
-            rgba(9, 9, 11, 0.11) 54%,
+            rgba(9, 9, 11, 0.60) 0%,
+            rgba(9, 9, 11, 0.28) 48%,
             rgba(9, 9, 11, 0) 100%
           );
         }
@@ -3669,6 +4052,26 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           color: #e4e4e7;
           box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
         }
+        .scessaai-chat-popover button,
+        .scessaai-message-more-menu button,
+        .scessaai-message-sources-menu button,
+        .scessaai-profile-menu-item,
+        .scessaai-account-switch-item {
+          border-radius: 11px !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-popover button:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-popover button:focus-visible {
+          background: #f2f2f2 !important;
+          border-color: #e5e5e5 !important;
+          outline: none;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-popover button:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-popover button:focus-visible {
+          background: #34343a !important;
+          border-color: #4b4b53 !important;
+          outline: none;
+        }
+
         .scessaai-message-more-item {
           display: flex;
           width: 100%;
@@ -3676,7 +4079,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           align-items: center;
           gap: 10px;
           border: 1px solid transparent;
-          border-radius: 999px;
+          border-radius: 11px;
           padding: 0 11px;
           text-align: left;
           font-size: 12px;
@@ -3861,13 +4264,40 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           background-color: #09090b !important;
         }
 
-        /* Sidebar buttons use the original subtle outlined floating-pill hover treatment. */
+        /* App artwork and UI icons must never become draggable cursor attachments. */
+        .scessaai-app-root img,
+        .scessaai-app-root svg {
+          -webkit-user-drag: none !important;
+          user-select: none !important;
+          -webkit-user-select: none !important;
+        }
+
+        /* Interactive option highlights use a consistent rounded-rectangle shape. */
         .scessaai-sidebar-hover-bubble {
-          border-radius: 9999px;
+          border-radius: 13px;
           transition:
             background-color 180ms ease,
             border-color 180ms ease,
             box-shadow 180ms ease;
+        }
+        .scessaai-chat-history-row {
+          background: transparent;
+          border-radius: 13px;
+        }
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row.is-active {
+          background: #eeeeef;
+          border-color: #e7e7e7;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row.is-active {
+          background: rgba(255, 255, 255, 0.085);
+          border-color: rgba(255, 255, 255, 0.11);
+        }
+
+        /* Keep the profile photograph/avatar circular; it is not an option highlight. */
+        .scessaai-profile-trigger {
+          border-radius: 9999px !important;
         }
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-hover-bubble:hover,
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-hover-bubble:focus-visible {
@@ -3880,6 +4310,39 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           border-color: rgba(255, 255, 255, 0.12);
           background: rgba(255, 255, 255, 0.075);
           box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+        }
+        /* All interactive option rows use the same soft grey rounded-rectangle hover. */
+        .scessaai-app-root [role="menu"] button,
+        .scessaai-app-root .scessaai-chat-popover button,
+        .scessaai-app-root .scessaai-profile-menu-item,
+        .scessaai-app-root .scessaai-profile-help-item,
+        .scessaai-app-root .scessaai-message-more-menu button {
+          border-radius: 10px;
+          transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+        }
+        .scessaai-app-root[data-scessaai-appearance="light"] [role="menu"] button:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] [role="menu"] button:focus-visible,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-popover button:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-profile-menu-item:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-profile-help-item:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-message-more-menu button:hover {
+          background: #eeeeef;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] [role="menu"] button:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] [role="menu"] button:focus-visible,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-popover button:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-profile-menu-item:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-profile-help-item:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-message-more-menu button:hover {
+          background: rgba(255, 255, 255, 0.105);
+        }
+
+        /* Preserve the supplied ScessaAI loader SVG exactly: its metallic badge and
+           pointer strokes come from the asset itself, never CSS recolouring. */
+        .scessaai-logout-real-logo {
+          filter: none !important;
+          opacity: 1 !important;
+          mix-blend-mode: normal !important;
         }
 
         /* Keep the actual app logo visible until the logo button is hovered/focused. */
@@ -3910,6 +4373,16 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         .scessaai-sidebar-icon {
           width: 18px !important;
           height: 18px !important;
+          flex-shrink: 0;
+          object-fit: contain;
+        }
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-action-icon {
+          filter: brightness(0) saturate(100%);
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-sidebar-action-icon {
+          filter: brightness(0) saturate(100%) invert(68%);
+        }
+        .scessaai-sidebar-action-icon {
           flex-shrink: 0;
           object-fit: contain;
         }
@@ -3945,6 +4418,28 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           overflow: visible !important;
           isolation: auto;
         }
+        .scessaai-profile-menu .scessaai-profile-menu-item,
+        .scessaai-profile-menu .scessaai-account-switch-trigger,
+        .scessaai-account-switch-float .scessaai-account-switch-item,
+        .scessaai-profile-help-submenu .scessaai-profile-help-item {
+          border-radius: 12px !important;
+        }
+        .scessaai-account-switch-float,
+        .scessaai-profile-help-submenu {
+          z-index: 10020 !important;
+        }
+        .scessaai-profile-help-item[aria-current="true"],
+        .scessaai-profile-menu-item[aria-pressed="true"] {
+          border-color: rgba(128, 128, 128, 0.22);
+          background: rgba(128, 128, 128, 0.10);
+        }
+        @media (max-width: 640px) {
+          .scessaai-account-switch-float,
+          .scessaai-profile-help-submenu {
+            left: calc(100% + 8px);
+            width: min(218px, calc(100vw - 280px));
+          }
+        }
         .scessaai-account-switch-anchor {
           position: relative;
           overflow: visible !important;
@@ -3971,13 +4466,15 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           position: absolute;
           z-index: 9999;
           top: 0;
-          left: 100%;
+          left: calc(100% + 12px);
           display: flex;
-          width: 204px;
+          width: 218px;
           height: max-content;
-          max-height: none;
+          max-height: min(360px, calc(100dvh - 24px));
           flex-direction: column;
-          overflow: visible;
+          overflow-x: hidden;
+          overflow-y: auto;
+          overscroll-behavior: contain;
           padding: 7px;
           border: 1px solid transparent;
           border-radius: 20px;
@@ -4048,8 +4545,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           align-items: center;
           justify-content: center;
           border: 1px solid transparent;
-          border-radius: 9999px;
-          opacity: 0.55;
+          border-radius: 10px;
+          opacity: 0.65;
           transition: background-color 140ms ease, opacity 140ms ease, border-color 140ms ease;
         }
         .scessaai-account-remove:hover,
@@ -4089,10 +4586,10 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         .scessaai-profile-help-submenu {
           position: absolute;
           z-index: 9999;
-          left: 100%;
+          left: calc(100% + 12px);
           top: auto;
-          bottom: 0;
-          width: 214px;
+          bottom: 8px;
+          width: 224px;
           height: max-content;
           max-height: min(280px, calc(100dvh - 24px));
           overflow-x: hidden;
@@ -4126,8 +4623,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           position: absolute;
           top: 0;
           bottom: 0;
-          left: -9px;
-          width: 9px;
+          left: -12px;
+          width: 12px;
         }
         .scessaai-profile-menu[data-help-open="true"] .scessaai-profile-help-submenu,
         .scessaai-profile-help-container:hover .scessaai-profile-help-submenu,
@@ -4154,7 +4651,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           align-items: center;
           gap: 11px;
           border: 1px solid transparent;
-          border-radius: 9999px;
+          border-radius: 12px;
           padding: 0 12px;
           text-align: left;
           font-size: 12px;
@@ -4317,7 +4814,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         .scessaai-app-root[data-scessaai-appearance="dark"] [data-message-role="assistant"] > div {
           color: #f4f4f5 !important;
         }
-        .scessaai-app-root[data-scessaai-appearance="dark"] [aria-label="ScessaAI is responding"] {
+        .scessaai-app-root[data-scessaai-appearance="dark"] [aria-label="Scessa is responding"] {
           background: #1b1b1f !important;
           border-color: rgba(255, 255, 255, 0.12) !important;
           color: #f4f4f5 !important;
@@ -4553,7 +5050,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           {/* COLLAPSED RAIL — app logo changes to the sidebar icon on hover */}
           <div
             className={[
-              "scessaai-sidebar-icon-motion absolute inset-y-0 left-0 flex w-[72px] max-[640px]:w-[52px] flex-col items-center py-4",
+              "scessaai-sidebar-icon-motion absolute inset-y-0 left-0 flex w-[72px] max-[640px]:w-[52px] flex-col items-center py-1",
               "transition-opacity duration-150 ease-out",
               sidebarOpen
                 ? "pointer-events-none invisible opacity-0"
@@ -4572,7 +5069,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             >
               <Image
                 src={appearance === "dark" ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"}
-                alt="ScessaAI"
+                alt="Scessa"
                 width={34}
                 height={34}
                 className="scessaai-app-logo pointer-events-none absolute h-[34px] w-[34px] object-contain transition-all duration-200 ease-out"
@@ -4592,10 +5089,15 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 alt="New chat"
                 onClick={handleNewChat}
               />
-              <SidebarIconButton src="/icons/search.svg" alt="Search" />
+              <SidebarIconButton
+                src="/icons/search.svg"
+                alt="Search"
+                onClick={openChatSearchSheet}
+              />
               <SidebarIconButton
                 src="/icons/message-circle.svg"
                 alt="Chats"
+                onClick={openChatHistorySheet}
               />
             </div>
 
@@ -4623,7 +5125,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               </div>
 
               <div className="flex items-center gap-1">
-                <SidebarIconButton src="/icons/search.svg" alt="Search" />
+                <SidebarIconButton src="/icons/search.svg" alt="Search" onClick={openChatSearchSheet} />
 
                 <button
                   type="button"
@@ -4684,7 +5186,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                       }
                     }}
                     className={[
-                      "scessaai-sidebar-hover-bubble group flex h-10 w-full shrink-0 items-center gap-3 rounded-full border border-transparent px-3 text-[14px] transition-all duration-200",
+                      "scessaai-sidebar-hover-bubble group flex h-10 w-full shrink-0 items-center gap-3 rounded-[13px] border border-transparent px-3 text-[14px] transition-all duration-200",
                       (item.action === "images" && activeView === "images") ||
                       (item.action === "plugins" && activeView === "plugins") ||
                       (item.action === "projects" && activeView === "projects") ||
@@ -4705,70 +5207,30 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 ))}
               </div>
 
-              <div className="mt-7">
-                <div className="px-3 pb-3 text-[13px] text-neutral-500">
-                  Recent chats
-                </div>
+              <div className="mt-7 space-y-6">
+                {pinnedChats.length > 0 ? (
+                  <section aria-label="Pinned chats">
+                    <div className="flex items-center justify-between px-3 pb-3 text-[13px] text-neutral-500">
+                      <span>Pinned</span>
+                      <span className="text-[11px] opacity-60">{pinnedChats.length}/10</span>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {pinnedChats.map(renderSidebarChatRow)}
+                    </div>
+                  </section>
+                ) : null}
 
-                {[...recentChats].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))).map((chat) => (
-                  <div
-                    key={chat.id}
-                    className={[
-                      "group relative flex h-10 w-full items-center rounded-full border border-transparent transition-all duration-200",
-                      activeChatId === chat.id
-                        ? (appearance === "dark" ? "bg-white/[0.10]" : "bg-black/[0.055]")
-                        : "hover:bg-black/[0.035] dark:hover:bg-white/[0.055]",
-                    ].join(" ")}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void openRecentChat(chat)}
-                      title={chat.title}
-                      className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-l-full pl-3 pr-1 text-left text-[13px]"
-                    >
-                      <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-                      {chat.projectName ? <span className="max-w-[62px] shrink-0 truncate text-[10px] text-neutral-400">{chat.projectName}</span> : null}
-                      {chat.isLocked ? <SidebarChatIcon name="lock" className="h-[13px] w-[13px] shrink-0 text-neutral-400" /> : null}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={chat.pinned ? `Unpin ${chat.title}` : `Pin ${chat.title}`}
-                      title={chat.pinned ? "Unpin chat" : "Pin chat"}
-                      onClick={() => toggleRecentChatPin(chat.id)}
-                      className={[
-                        "flex h-8 w-7 shrink-0 items-center justify-center rounded-full transition-colors",
-                        chat.pinned ? "text-neutral-800 dark:text-neutral-100" : "text-neutral-400",
-                      ].join(" ")}
-                    >
-                      <SidebarChatIcon name="pin" className="h-[15px] w-[15px]" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`More options for ${chat.title}`}
-                      aria-haspopup="menu"
-                      aria-expanded={chatMenuOpenId === chat.id}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        if (chatMenuOpenId === chat.id) {
-                          setChatMenuOpenId(null);
-                          setChatMenuPosition(null);
-                          return;
-                        }
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        setChatMenuPosition({
-                          top: Math.max(8, Math.min(rect.top - 8, window.innerHeight - 342)),
-                          left: Math.min(rect.right + 8, window.innerWidth - 224),
-                        });
-                        setChatMenuOpenId(chat.id);
-                      }}
-                      className="mr-1 flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-black/[0.07] hover:text-neutral-800 dark:hover:bg-white/[0.10] dark:hover:text-neutral-100"
-                    >
-                      <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[17px] w-[17px]" fill="currentColor">
-                        <circle cx="5" cy="12" r="1.65" /><circle cx="12" cy="12" r="1.65" /><circle cx="19" cy="12" r="1.65" />
-                      </svg>
-                    </button>
+                <section aria-label="Recent chats">
+                  <div className="px-3 pb-3 text-[13px] text-neutral-500">
+                    Recent chats
                   </div>
-                ))}
+                  <div className="flex flex-col gap-1">
+                    {unpinnedRecentChats.map(renderSidebarChatRow)}
+                    {recentChats.length === 0 ? (
+                      <p className="px-3 py-2 text-[12px] text-neutral-400">No recent chats yet</p>
+                    ) : null}
+                  </div>
+                </section>
 
                 {chatMenuOpenId !== null && chatMenuPosition ? (() => {
                   const selectedChat = recentChats.find((chat) => chat.id === chatMenuOpenId);
@@ -4820,7 +5282,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
             <div className="shrink-0 px-4 pb-[76px] pt-2">
               <div className="text-center text-[11px] text-neutral-400">
-                Powered by ScessaAI
+                Powered by Scessa
               </div>
             </div>
           </div>
@@ -4890,20 +5352,21 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                     }
                   }}
                 >
-                  <button
-                    type="button"
-                    aria-label="Switch account"
-                    aria-haspopup="menu"
-                    aria-expanded={switchAccountsOpen}
-                    onClick={() => {
-                      if (switchAccountCloseTimerRef.current) {
-                        clearTimeout(switchAccountCloseTimerRef.current);
-                        switchAccountCloseTimerRef.current = null;
-                      }
-                      openSwitchAccounts();
-                    }}
-                    className="scessaai-account-switch-trigger flex w-full min-w-0 items-center gap-3 px-3 py-3 text-left"
-                  >
+                  <div className="flex w-full items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="Switch account"
+                      aria-haspopup="menu"
+                      aria-expanded={switchAccountsOpen}
+                      onClick={() => {
+                        if (switchAccountCloseTimerRef.current) {
+                          clearTimeout(switchAccountCloseTimerRef.current);
+                          switchAccountCloseTimerRef.current = null;
+                        }
+                        openSwitchAccounts();
+                      }}
+                      className="scessaai-account-switch-trigger flex min-w-0 flex-1 items-center gap-3 px-3 py-3 text-left"
+                    >
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-black/10 bg-black text-[13px] text-white">
                       {displayedProfileImage ? (
                         <img
@@ -4918,16 +5381,17 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium">
-                        {user.displayName || "ScessaAI user"}
+                        {user.displayName || "Scessa user"}
                       </span>
                       <span className="block truncate text-[11px] opacity-60">
                         {user.email || ""}
                       </span>
                     </span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4 shrink-0 opacity-45" aria-hidden="true">
-                      <path d="m9 5 7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </button>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4 shrink-0 opacity-45" aria-hidden="true">
+                        <path d="m9 5 7 7-7 7" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </button>
+                  </div>
 
                   {switchAccountsOpen && (
                     <div
@@ -4960,25 +5424,22 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                                   )}
                                 </span>
                                 <span className="min-w-0 flex-1">
-                                  <span className="block truncate text-[12px] font-medium">{account.displayName || "ScessaAI user"}</span>
+                                  <span className="block truncate text-[12px] font-medium">{account.displayName || "Scessa user"}</span>
                                   <span className="block truncate text-[10px] opacity-60">{account.email}</span>
                                 </span>
                                 {isCurrentAccount && <span className="shrink-0 text-[10px] opacity-55">Current</span>}
                               </button>
-                              {!isCurrentAccount && (
-                                <button
-                                  type="button"
-                                  className="scessaai-account-remove"
-                                  aria-label={`Remove ${account.displayName || account.email || "saved account"}`}
-                                  title="Remove saved account"
-                                  disabled={accountSwitching || logoutLoading || addAccountLoading}
-                                  onClick={() => void handleRemoveAccount(account)}
-                                >
-                                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
-                                    <path d="m7 7 10 10M17 7 7 17" strokeLinecap="round" />
-                                  </svg>
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                className="scessaai-account-remove"
+                                aria-label={`Log out of ${account.displayName || account.email || "account"}`}
+                                data-scessaai-tooltip="Log out of this account"
+                                data-scessaai-tooltip-side="left"
+                                disabled={accountSwitching || logoutLoading || addAccountLoading}
+                                onClick={() => openLogoutConfirmation(account)}
+                              >
+                                <Image src="/icons/log-out.svg" alt="" width={16} height={16} className="h-4 w-4" unoptimized />
+                              </button>
                             </div>
                           );
                         })}
@@ -5002,7 +5463,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                           new Set([user.uid, ...storedAccounts.map((entry) => entry.uid)]).size >= MAX_ACCOUNT_SESSIONS
                         }
                         onClick={() => void handleAddAccount()}
-                        className="scessaai-profile-menu-item flex h-10 w-full items-center gap-3 rounded-full border border-transparent px-3 text-left text-[12px] transition-all duration-180 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="scessaai-profile-menu-item flex h-10 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-left text-[12px] transition-all duration-180 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4 shrink-0" aria-hidden="true">
                           <path d="M12 5v14M5 12h14" strokeLinecap="round" />
@@ -5027,7 +5488,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                   onClick={openSettings}
                   onMouseEnter={() => setProfileHelpOpen(false)}
                   onFocus={() => setProfileHelpOpen(false)}
-                  className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-full border border-transparent px-3 text-left text-[13px] transition-all duration-180"
+                  className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-left text-[13px] transition-all duration-180"
                 >
                   <Image
                     src="/icons/settings.svg"
@@ -5068,7 +5529,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                         }
                         openProfileHelp();
                       }}
-                      className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-full border border-transparent px-3 text-left text-[13px] transition-all duration-180"
+                      className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-left text-[13px] transition-all duration-180"
                     >
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-5 w-5 shrink-0 opacity-75" aria-hidden="true">
                         <circle cx="12" cy="12" r="8.7" />
@@ -5130,28 +5591,6 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={logoutLoading}
-                  onMouseEnter={() => setProfileHelpOpen(false)}
-                  onFocus={() => setProfileHelpOpen(false)}
-                  onClick={() => {
-                    setProfileHelpOpen(false);
-                    setProfileMenuOpen(false);
-                    void handleLogout();
-                  }}
-                  className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-full border border-transparent px-3 text-left text-[13px] transition-all duration-180 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Image
-                    src="/icons/log-out.svg"
-                    alt=""
-                    width={20}
-                    height={20}
-                    className="scessaai-sidebar-icon h-5 w-5"
-                  />
-                  <span>{logoutLoading ? "Logging out..." : "Log out"}</span>
-                </button>
               </div>
             )}
           </div>
@@ -5169,7 +5608,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
         {/* MAIN */}
 
-        <section className="h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+        <section className="relative h-full min-h-0 min-w-0 flex-1 overflow-hidden">
           {activeView === "images" ? (
             <div className="h-full min-h-0 overflow-y-auto">
               <ImageInterface
@@ -5198,10 +5637,45 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               {/* HEADER */}
 
             <header
-              className="scessaai-chat-header pointer-events-none absolute right-0 top-0 z-30 flex h-[54px] items-center justify-end px-7"
+              className="scessaai-chat-header pointer-events-none absolute left-0 right-0 top-0 z-30 flex h-[58px] w-full items-center justify-between gap-3 px-7 max-[640px]:px-3"
               style={{ backgroundColor: "transparent", border: 0, boxShadow: "none", color: appearance === "dark" ? "#f4f4f5" : "#171717" }}
             >
-              <div className="scessaai-chat-header-actions pointer-events-auto flex items-center gap-3">
+              <div className="pointer-events-auto flex min-w-0 max-w-[min(52%,520px)] items-center gap-2">
+                {activeChatForHeader ? (
+                  editingChatId === activeChatForHeader.id ? (
+                  <input
+                    ref={renameInputRef}
+                    type="text"
+                    aria-label="Rename chat"
+                    value={renameDraft}
+                    maxLength={80}
+                    onChange={(event) => setRenameDraft(event.target.value)}
+                    onBlur={() => commitRecentChatRename(activeChatForHeader.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        commitRecentChatRename(activeChatForHeader.id);
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        cancelRecentChatRename();
+                      }
+                    }}
+                    className="h-[36px] w-[min(52vw,360px)] min-w-[120px] rounded-[7px] border border-neutral-300 bg-white px-3 text-[15px] font-semibold text-neutral-900 outline-none focus:border-neutral-500"
+                  />
+                ) : (
+                  <span
+                    className="min-w-0 truncate rounded-[8px] text-[15px] font-semibold leading-5 tracking-[-0.01em] outline-none"
+                    onDoubleClick={() => {
+                      if (activeChatForHeader) renameRecentChat(activeChatForHeader);
+                    }}
+                  >
+                    {activeChatForHeader.title}
+                  </span>
+                  )
+                ) : null}
+              </div>
+
+              <div className="scessaai-chat-header-actions pointer-events-auto flex shrink-0 items-center gap-3 max-[640px]:gap-1.5">
                 <div ref={messageMenuRef} className="relative">
                   <IconButton
                     src="/icons/message.svg"
@@ -5234,7 +5708,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                             }
                           }}
                           className={[
-                            "group flex h-10 w-full items-center gap-3 rounded-full border border-transparent px-3 text-[13px] transition-all duration-200 hover:border-[#e7e7e7] hover:bg-neutral-50 hover:shadow-[0_2px_5px_rgba(0,0,0,0.045)]",
+                            "group flex h-10 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-[13px] transition-all duration-200 hover:border-[#e7e7e7] hover:bg-neutral-50 hover:shadow-[0_2px_5px_rgba(0,0,0,0.045)]",
                             item.label === "Delete" ? "text-red-600" : "",
                           ].join(" ")}
                         >
@@ -5291,65 +5765,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 {messages.length === 0 ? (
                   <div className="flex min-h-full items-center justify-center pb-[145px]">
                     <div className="flex flex-col items-center justify-center gap-5">
-                      <span
-                        className="scessaai-chat-logo-hover inline-flex h-16 w-16 shrink-0 select-none items-center justify-center"
-                        role="img"
-                        aria-label="ScessaAI"
-                        draggable={false}
-                        onDragStart={(event) => event.preventDefault()}
-                        onPointerEnter={startGreetingBadgeSpin}
-                        onPointerLeave={stopGreetingBadgeSpin}
-                        onFocus={startGreetingBadgeSpin}
-                        onBlur={stopGreetingBadgeSpin}
-                      >
-                        <svg
-                          viewBox="0 0 1256 1256"
-                          width="64"
-                          height="64"
-                          aria-hidden="true"
-                          focusable="false"
-                          className="scessaai-chat-logo-mark h-16 w-16 select-none [-webkit-user-drag:none]"
-                          style={{ filter: appearance === "dark" ? "brightness(0) invert(1)" : "none" }}
-                        >
-                          <defs>
-                            <linearGradient id="scessaai-original-logo-metal" gradientUnits="userSpaceOnUse" x1="200" y1="200" x2="1056" y2="1056">
-                              <stop offset="0" stopColor="#2B2F36" />
-                              <stop offset="0.28" stopColor="#6E747F" />
-                              <stop offset="0.5" stopColor="#2E323A" />
-                              <stop offset="0.74" stopColor="#666C77" />
-                              <stop offset="1" stopColor="#2B2F36" />
-                            </linearGradient>
-                            <clipPath id="scessaai-chat-greeting-pointer-clip"><path d={'M398 378 L912 565 L730 618 Q675 638 645 690 L560 870 Z'} /></clipPath>
-                          </defs>
-                          <g ref={greetingBadgeRef} className="scessaai-chat-logo-badge-spin">
-                            <path
-                              d={'M1051.1 803.3 L1067.9 795.3 L1083.9 785.7 L1098.8 774.6 L1112.6 762.1 L1125.0 748.3 L1136.1 733.3 L1145.7 717.4 L1153.6 700.5 L1159.9 683.0 L1164.4 665.0 L1167.1 646.6 L1168.0 628.0 L1167.1 609.4 L1164.4 591.0 L1159.9 573.0 L1153.6 555.5 L1145.7 538.6 L1136.1 522.7 L1125.0 507.7 L1112.6 493.9 L1098.8 481.4 L1083.9 470.3 L1067.9 460.7 L1051.1 452.7 L1051.1 452.7 L1057.4 435.2 L1061.9 417.2 L1064.6 398.7 L1065.4 380.2 L1064.5 361.6 L1061.8 343.2 L1057.2 325.2 L1050.9 307.6 L1043.0 290.8 L1033.4 274.9 L1022.3 259.9 L1009.8 246.2 L996.1 233.7 L981.1 222.6 L965.2 213.0 L948.4 205.1 L930.8 198.8 L912.8 194.2 L894.4 191.5 L875.8 190.6 L857.3 191.4 L838.8 194.1 L820.8 198.6 L803.3 204.9 L803.3 204.9 L795.3 188.1 L785.7 172.1 L774.6 157.2 L762.1 143.4 L748.3 131.0 L733.3 119.9 L717.4 110.3 L700.5 102.4 L683.0 96.1 L665.0 91.6 L646.6 88.9 L628.0 88.0 L609.4 88.9 L591.0 91.6 L573.0 96.1 L555.5 102.4 L538.6 110.3 L522.7 119.9 L507.7 131.0 L493.9 143.4 L481.4 157.2 L470.3 172.1 L460.7 188.1 L452.7 204.9 L452.7 204.9 L435.2 198.6 L417.2 194.1 L398.7 191.4 L380.2 190.6 L361.6 191.5 L343.2 194.2 L325.2 198.8 L307.6 205.1 L290.8 213.0 L274.9 222.6 L259.9 233.7 L246.2 246.2 L233.7 259.9 L222.6 274.9 L213.0 290.8 L205.1 307.6 L198.8 325.2 L194.2 343.2 L191.5 361.6 L190.6 380.2 L191.4 398.7 L194.1 417.2 L198.6 435.2 L204.9 452.7 L204.9 452.7 L188.1 460.7 L172.1 470.3 L157.2 481.4 L143.4 493.9 L131.0 507.7 L119.9 522.7 L110.3 538.6 L102.4 555.5 L96.1 573.0 L91.6 591.0 L88.9 609.4 L88.0 628.0 L88.9 646.6 L91.6 665.0 L96.1 683.0 L102.4 700.5 L110.3 717.4 L119.9 733.3 L131.0 748.3 L143.4 762.1 L157.2 774.6 L172.1 785.7 L188.1 795.3 L204.9 803.3 L204.9 803.3 L198.6 820.8 L194.1 838.8 L191.4 857.3 L190.6 875.8 L191.5 894.4 L194.2 912.8 L198.8 930.8 L205.1 948.4 L213.0 965.2 L222.6 981.1 L233.7 996.1 L246.2 1009.8 L259.9 1022.3 L274.9 1033.4 L290.8 1043.0 L307.6 1050.9 L325.2 1057.2 L343.2 1061.8 L361.6 1064.5 L380.2 1065.4 L398.7 1064.6 L417.2 1061.9 L435.2 1057.4 L452.7 1051.1 L452.7 1051.1 L460.7 1067.9 L470.3 1083.9 L481.4 1098.8 L493.9 1112.6 L507.7 1125.0 L522.7 1136.1 L538.6 1145.7 L555.5 1153.6 L573.0 1159.9 L591.0 1164.4 L609.4 1167.1 L628.0 1168.0 L646.6 1167.1 L665.0 1164.4 L683.0 1159.9 L700.5 1153.6 L717.4 1145.7 L733.3 1136.1 L748.3 1125.0 L762.1 1112.6 L774.6 1098.8 L785.7 1083.9 L795.3 1067.9 L803.3 1051.1 L803.3 1051.1 L820.8 1057.4 L838.8 1061.9 L857.3 1064.6 L875.8 1065.4 L894.4 1064.5 L912.8 1061.8 L930.8 1057.2 L948.4 1050.9 L965.2 1043.0 L981.1 1033.4 L996.1 1022.3 L1009.8 1009.8 L1022.3 996.1 L1033.4 981.1 L1043.0 965.2 L1050.9 948.4 L1057.2 930.8 L1061.8 912.8 L1064.5 894.4 L1065.4 875.8 L1064.6 857.3 L1061.9 838.8 L1057.4 820.8 L1051.1 803.3 Z'}
-                              fill="none"
-                              stroke={appearance === "dark" ? "#ffffff" : "#000000"}
-                              strokeWidth="76"
-                              strokeLinejoin="round"
-                              strokeLinecap="round"
-                            />
-                          </g>
-                          <path
-                            d={'M398 378 L912 565 L730 618 Q675 638 645 690 L560 870 Z'}
-                            fill={appearance === "dark" ? "#ffffff" : "#000000"}
-                            stroke={appearance === "dark" ? "#ffffff" : "#000000"}
-                            strokeWidth="76"
-                            strokeLinejoin="round"
-                            strokeLinecap="round"
-                          />
-                          <image
-                            href={appearance === "dark" ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"}
-                            x="0"
-                            y="0"
-                            width="1256"
-                            height="1256"
-                            preserveAspectRatio="xMidYMid meet"
-                            clipPath="url(#scessaai-chat-greeting-pointer-clip)"
-                          />
-                        </svg>
-                      </span>
+                      <ScessaLogoLoader
+                        theme={appearance === "dark" ? "Dark" : "Light"}
+                        label="Scessa"
+                        size={64}
+                        spinOnHover
+                        className="scessaai-chat-logo-hover h-16 w-16 shrink-0"
+                      />
                       <h1 className="scessaai-chat-greeting select-none text-center text-[clamp(28px,4vw,42px)] font-normal leading-[1.2] tracking-[-0.035em]">
                         {greeting}
                       </h1>
@@ -5527,52 +5949,16 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                         className="scessaai-generation-indicator flex w-full items-center justify-start gap-3 pb-[265px]"
                         data-scessaai-generation-indicator="true"
                       >
-                        <span className="scessaai-thinking-badge flex h-7 w-7 shrink-0 items-center justify-center" aria-hidden="true">
-                          <svg
-                            viewBox="0 0 1256 1256"
-                            width="28"
-                            height="28"
-                            className="h-7 w-7 overflow-visible"
-                            focusable="false"
-                          >
-                            <defs>
-                              <clipPath id="scessaai-generation-pointer-clip">
-                                <path d={SCESSAAI_POINTER_PATH} />
-                              </clipPath>
-                            </defs>
-                            <g className="scessaai-generation-badge-spin">
-                              <path
-                                d={SCESSAAI_BADGE_RING_PATH}
-                                fill="none"
-                                stroke={appearance === "dark" ? "#ffffff" : "#171717"}
-                                strokeWidth="76"
-                                strokeLinejoin="round"
-                                strokeLinecap="round"
-                              />
-                            </g>
-                            <path
-                              d={SCESSAAI_POINTER_PATH}
-                              fill={appearance === "dark" ? "#ffffff" : "#171717"}
-                              stroke={appearance === "dark" ? "#ffffff" : "#171717"}
-                              strokeWidth="76"
-                              strokeLinejoin="round"
-                              strokeLinecap="round"
-                            />
-                            <image
-                              href={appearance === "dark" ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"}
-                              x="0"
-                              y="0"
-                              width="1256"
-                              height="1256"
-                              preserveAspectRatio="xMidYMid meet"
-                              clipPath="url(#scessaai-generation-pointer-clip)"
-                            />
-                          </svg>
-                        </span>
+                        <ScessaLogoLoader
+                          theme={appearance === "dark" ? "Dark" : "Light"}
+                          label="Scessa is generating"
+                          size={28}
+                          className="scessaai-thinking-badge h-7 w-7 shrink-0"
+                        />
                         <span
                           aria-live="polite"
                           aria-atomic="true"
-                          aria-label={generationStatus === "searching" ? "ScessaAI is searching the web" : generationStatus === "generating" ? "ScessaAI is writing a response" : "ScessaAI is thinking"}
+                          aria-label={generationStatus === "searching" ? "Scessa is searching the web" : generationStatus === "generating" ? "Scessa is writing a response" : "Scessa is thinking"}
                           className="scessaai-generation-status-shimmer text-[14px] font-medium"
                         >
                           <span
@@ -5596,13 +5982,17 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
               {/* ASKING BAR — original two-to-five-line behavior preserved */}
 
-              <div className="scessaai-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-5 pb-5">
+              <div
+                className="scessaai-chat-composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-5 pb-5"
+                style={messages.length === 0
+                  ? { top: "calc(50% + 44px)", bottom: "auto", paddingBottom: 0 }
+                  : undefined}
+              >
                 <div className="pointer-events-auto relative w-full max-w-[820px]">
                   {messages.length > 0 && !isConversationAtBottom && (
                     <button
                       type="button"
                       aria-label="Scroll to latest messages"
-                      title="Scroll to latest messages"
                       data-scessaai-tooltip="Scroll to latest messages"
                       data-scessaai-tooltip-side="top"
                       onClick={() => scrollConversationToBottom("smooth")}
@@ -5667,7 +6057,6 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                               <div
                                 className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-[20px] text-[11px] font-medium backdrop-blur-[2px]"
                                 style={{ backgroundColor: "var(--scessaai-upload-progress-overlay)", color: "var(--scessaai-upload-progress-color)" }}
-                                title={attachment.uploadError || "Upload failed"}
                               >
                                 <span>Upload failed</span>
                                 {attachment.uploadError && (
@@ -5926,6 +6315,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                               ? { backgroundColor: "#202023", borderColor: "rgba(255,255,255,0.14)", color: "#f4f4f5" }
                               : { backgroundColor: "#ffffff", borderColor: "#e7e7e7", color: "#171717" }}
                           >
+                            <ProviderLogo provider={selectedModel.provider} size={19} />
                             <span className="truncate">
                               {selectedModel.name}
                             </span>
@@ -5968,21 +6358,86 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                                 </div>
 
                                 <div className="model-picker-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-1">
-                                  {filteredProductModes.map((model) => (
-                                    <button key={model.id} type="button" onClick={() => {
-                                      setSelectedModelId(model.id);
-                                      setModelMenuOpen(false);
-                                      setModelSearch("");
-                                    }} className="scessaai-chat-model-option flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-normal transition-colors hover:bg-black/[0.045]">
-                                      <span className="min-w-0 flex-1">
-                                        <span className="block truncate">{model.name}</span>
-                                        <span className="mt-0.5 block truncate text-[12px] text-neutral-500">ScessaAI</span>
-                                      </span>
-                                      {selectedModelId === model.id && (
-                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0"><polyline points="5,12 10,17 19,7" /></svg>
-                                      )}
-                                    </button>
-                                  ))}
+                                  {filteredFreeModel && (
+                                    <section className="mb-2">
+                                      <div className="px-3 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">
+                                        Free model
+                                      </div>
+                                      <button
+                                        key={filteredFreeModel.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedModelId(filteredFreeModel.id);
+                                          setModelMenuOpen(false);
+                                          setModelSearch("");
+                                        }}
+                                        className="scessaai-chat-model-option flex min-h-[50px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-normal transition-colors hover:bg-black/[0.045]"
+                                      >
+                                        <span className="flex min-w-0 flex-1 items-center gap-3">
+                                          <ProviderLogo provider={filteredFreeModel.provider} size={23} />
+                                          <span className="min-w-0 flex-1">
+                                            <span className="block truncate">{filteredFreeModel.name}</span>
+                                            <span className="mt-0.5 block truncate text-[12px] text-neutral-500">
+                                              {formatProviderName(filteredFreeModel.provider)} · No-cost endpoint
+                                            </span>
+                                          </span>
+                                          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                            FREE
+                                          </span>
+                                        </span>
+                                        {selectedModelId === filteredFreeModel.id && (
+                                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0"><polyline points="5,12 10,17 19,7" /></svg>
+                                        )}
+                                      </button>
+                                    </section>
+                                  )}
+
+                                  <div className="px-3 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">
+                                    Best models
+                                  </div>
+
+                                  {MODEL_PROVIDER_GROUPS.map((provider) => {
+                                    const providerModels = filteredRemoteModels.filter(
+                                      (model) => model.provider === provider.id,
+                                    );
+                                    if (providerModels.length === 0) return null;
+
+                                    return (
+                                      <section key={provider.id} className="mb-2">
+                                        <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-[12px] font-semibold text-neutral-500">
+                                          <ProviderLogo provider={provider.id} size={17} />
+                                          <span>{provider.label}</span>
+                                          <span className="ml-auto text-[10px] font-normal text-neutral-400">
+                                            {providerModels.length}/5
+                                          </span>
+                                        </div>
+                                        {providerModels.map((model) => (
+                                          <button
+                                            key={model.id}
+                                            type="button"
+                                            data-scessaai-tooltip={model.name || model.id}
+                                            onClick={() => {
+                                              setSelectedModelId(model.id);
+                                              setModelMenuOpen(false);
+                                              setModelSearch("");
+                                            }}
+                                            className="scessaai-chat-model-option flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-normal transition-colors hover:bg-black/[0.045]"
+                                          >
+                                            <span className="flex min-w-0 flex-1 items-center gap-3">
+                                              <ProviderLogo provider={model.provider} size={23} />
+                                              <span className="min-w-0 flex-1">
+                                                <span className="block truncate">{model.name}</span>
+                                                <span className="mt-0.5 block truncate text-[12px] text-neutral-500">{provider.label}</span>
+                                              </span>
+                                            </span>
+                                            {selectedModelId === model.id && (
+                                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0"><polyline points="5,12 10,17 19,7" /></svg>
+                                            )}
+                                          </button>
+                                        ))}
+                                      </section>
+                                    );
+                                  })}
 
                                   {modelCatalogueLoading && (
                                     <div className="flex items-center gap-2 px-3 py-4 text-[13px] text-neutral-500">
@@ -5998,32 +6453,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                                     </div>
                                   )}
 
-                                  {!modelCatalogueLoading && !modelCatalogueError && filteredRemoteModels.map((model) => (
-                                    <button key={model.id} type="button" title={model.id} onClick={() => {
-                                      setSelectedModelId(model.id);
-                                      setModelMenuOpen(false);
-                                      setModelSearch("");
-                                    }} className="scessaai-chat-model-option flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-normal transition-colors hover:bg-black/[0.045]">
-                                      <span className="min-w-0 flex-1">
-                                        <span className="block truncate">{model.name}</span>
-                                        <span className="mt-0.5 block truncate text-[12px] text-neutral-500">{formatProviderName(model.provider)}</span>
-                                      </span>
-                                      {selectedModelId === model.id && (
-                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4 shrink-0"><polyline points="5,12 10,17 19,7" /></svg>
-                                      )}
-                                    </button>
-                                  ))}
-
-                                  {filteredSunoModels.map((model) => (
-                                    <div key={model.id} aria-disabled="true" title="Suno music generation requires its own integration" className="scessaai-chat-model-option flex min-h-[48px] w-full cursor-not-allowed items-center rounded-xl px-3 py-2 text-left text-[14px] font-normal opacity-60">
-                                      <span className="min-w-0 flex-1">
-                                        <span className="block truncate">{model.name}</span>
-                                        <span className="mt-0.5 block truncate text-[12px] text-neutral-500">{model.provider}</span>
-                                      </span>
-                                    </div>
-                                  ))}
-
-                                  {!modelCatalogueLoading && !modelCatalogueError && filteredRemoteModels.length === 0 && filteredProductModes.length === 0 && filteredSunoModels.length === 0 && (
+                                  {!modelCatalogueLoading && !modelCatalogueError && filteredRemoteModels.length === 0 && !filteredFreeModel && (
                                     <div className="px-3 py-4 text-[13px] leading-5 text-neutral-500">No matching models were found.</div>
                                   )}
                                 </div>
@@ -6071,6 +6501,75 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           )}
         </section>
 
+
+        {logoutConfirmOpen && (
+          <div
+            className="fixed inset-0 z-[420] flex items-center justify-center bg-black/35 px-4 py-6 backdrop-blur-[3px]"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !logoutLoading) {
+                setLogoutConfirmOpen(false);
+                setLogoutTargetAccount(null);
+                setLogoutError("");
+              }
+            }}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="scessaai-logout-dialog-title"
+              aria-describedby="scessaai-logout-dialog-description"
+              className="w-full max-w-[310px] rounded-[20px] border px-5 py-5 shadow-[0_18px_60px_rgba(0,0,0,0.24)]"
+              style={{
+                backgroundColor: appearance === "dark" ? "#202024" : "#ffffff",
+                borderColor: appearance === "dark" ? "#44444c" : "#e7e7e7",
+                color: appearance === "dark" ? "#f4f4f5" : "#171717",
+              }}
+            >
+              {logoutLoading ? (
+                <div className="flex flex-col items-center justify-center py-3 text-center" role="status" aria-live="polite">
+                  <ScessaLogoLoader
+                    theme={appearance === "dark" ? "Dark" : "Light"}
+                    label="Logging out of Scessa"
+                    size={76}
+                    className="scessaai-logout-real-logo h-[76px] w-[76px]"
+                  />
+                  <p id="scessaai-logout-dialog-title" className="mt-4 text-[14px] font-semibold">Logging out</p>
+                  <p id="scessaai-logout-dialog-description" className="mt-1 text-[12px] opacity-60">
+                    {logoutTargetAccount?.displayName || logoutTargetAccount?.email || "Your account"}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <h2 id="scessaai-logout-dialog-title" className="text-[15px] font-semibold tracking-[-0.01em]">Are you sure you want to log out?</h2>
+                  <p id="scessaai-logout-dialog-description" className="mt-2 text-[12px] leading-5 opacity-65">
+                    {logoutTargetAccount?.displayName || logoutTargetAccount?.email || "This account"} will be signed out of Scessa on this device.
+                  </p>
+                  {logoutError ? <p role="alert" className="mt-3 text-[12px] leading-5 text-red-500">{logoutError}</p> : null}
+                  <div className="mt-5 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogoutConfirmOpen(false);
+                        setLogoutTargetAccount(null);
+                        setLogoutError("");
+                      }}
+                      className="h-9 min-w-[88px] rounded-full border border-neutral-200 px-4 text-[12px] font-medium opacity-80 transition-colors hover:bg-neutral-100 dark:border-white/10 dark:hover:bg-white/[0.08]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleLogout()}
+                      className="h-9 min-w-[88px] rounded-full border border-neutral-900 bg-neutral-900 px-5 text-[12px] font-medium text-white transition-colors hover:bg-neutral-700 dark:border-white dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
+                    >
+                      {logoutError ? "Try again" : "Log out"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         {accountSwitching && (
           <div
