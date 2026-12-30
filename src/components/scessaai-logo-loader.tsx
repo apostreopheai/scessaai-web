@@ -82,11 +82,11 @@ export default function ScessaLogoLoader({
       >
         <defs>
           <linearGradient id={metalGradientId} gradientUnits="userSpaceOnUse" x1="200" y1="200" x2="1056" y2="1056">
-            <stop offset="0" stopColor="#2B2F36" />
-            <stop offset="0.28" stopColor="#6E747F" />
-            <stop offset="0.5" stopColor="#2E323A" />
-            <stop offset="0.74" stopColor="#666C77" />
-            <stop offset="1" stopColor="#2B2F36" />
+            <stop offset="0" stopColor={dark ? "#FFFFFF" : "#2B2F36"} />
+            <stop offset="0.28" stopColor={dark ? "#AEB7C4" : "#6E747F"} />
+            <stop offset="0.5" stopColor={dark ? "#F7F9FC" : "#2E323A"} />
+            <stop offset="0.74" stopColor={dark ? "#9CA6B5" : "#666C77"} />
+            <stop offset="1" stopColor={dark ? "#FFFFFF" : "#2B2F36"} />
           </linearGradient>
           <clipPath id={pointerClipId}>
             <path d={POINTER_PATH} />
