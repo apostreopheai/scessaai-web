@@ -13,10 +13,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { onAuthStateChanged, type User } from "firebase/auth";
+import { getAuth, getIdToken, onAuthStateChanged, type Auth, type User } from "firebase/auth";
+import { getApps, initializeApp } from "firebase/app";
 import { auth } from "@/lib/firebase";
 import { notify } from "@/components/notification-system";
 import ScessaLogoLoader from "@/components/scessaai-logo-loader";
+import { AccountSessionsPanel, LoginHistoryPanel } from "@/components/security-session-panels";
+import { ensureAccountSession, getAccountSessionReference } from "@/lib/account-sessions";
 
 interface BugReport {
   title: string;
@@ -150,6 +153,35 @@ type FloatingOptionMenu = {
   panelWidth?: number;
   panelMaxHeight?: number;
 };
+
+const BACKEND_URL = (
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  (process.env.NODE_ENV === "production"
+    ? "https://scessaai-backend.vercel.app"
+    : "http://localhost:4000")
+).replace(/\/$/, "");
+
+const ACTIVE_AUTH_APP_STORAGE_KEY = "scessa-active-auth-app";
+const DEFAULT_AUTH_APP_NAME = "[DEFAULT]";
+
+function getSelectedAuthInstance(): Auth {
+  let appName = DEFAULT_AUTH_APP_NAME;
+  try {
+    const savedName = window.localStorage.getItem(ACTIVE_AUTH_APP_STORAGE_KEY);
+    if (
+      savedName &&
+      (savedName === DEFAULT_AUTH_APP_NAME || savedName.startsWith("scessa-account-"))
+    ) {
+      appName = savedName;
+    }
+  } catch {
+    // The default Firebase account remains the safe fallback.
+  }
+
+  if (appName === DEFAULT_AUTH_APP_NAME) return auth;
+  const existing = getApps().find((app) => app.name === appName);
+  return getAuth(existing ?? initializeApp(auth.app.options, appName));
+}
 
 const STORAGE_KEY = "scessaai-settings-sheet-v1";
 const PARENTAL_CONTROLS_STORAGE_KEY = "scessaai-parental-controls";
@@ -679,7 +711,7 @@ export default function SettingsInterface({
       try {
         sessionStorage.setItem("scessaai-return-from-settings-at", String(Date.now()));
       } catch {
-        // Navigation still works; the app may show its normal workspace loader.
+        // Returning to Chat intentionally skips the workspace logo loader.
       }
     }
     const historySteps = settingsHistoryDepthRef.current + 1;
@@ -693,6 +725,7 @@ export default function SettingsInterface({
   const [selectedItem, setSelectedItem] = useState(initialSelectedItem);
   const [settingsSearch, setSettingsSearch] = useState("");
   const [activeSubPage, setActiveSubPage] = useState<"main" | "advanced">("main");
+  const [securityPanel, setSecurityPanel] = useState<"overview" | "sessions" | "history">("overview");
   // Keep the first render identical on the server and client. Saved local
   // preferences are applied by the existing mount effect after hydration.
   const [values, setValues] = useState<SettingsValues>(() => ({
@@ -717,6 +750,7 @@ export default function SettingsInterface({
   }, []);
   const [systemDark, setSystemDark] = useState(false);
   const [settingsThemeReady, setSettingsThemeReady] = useState(false);
+  const [settingsOpeningLoaderComplete, setSettingsOpeningLoaderComplete] = useState(false);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageToday, setUsageToday] = useState(() => new Date());
   const [usageHistoryStart, setUsageHistoryStart] = useState<{ uid: string; date: string } | null>(null);
@@ -739,9 +773,38 @@ export default function SettingsInterface({
   const [floatingOptionMenu, setFloatingOptionMenu] = useState<FloatingOptionMenu | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
+  const [activeAuth, setActiveAuth] = useState<Auth>(auth);
+  const [authAppName, setAuthAppName] = useState<string>(auth.app.name || DEFAULT_AUTH_APP_NAME);
   const [authReady, setAuthReady] = useState(false);
+  const [settingsCloudStatus, setSettingsCloudStatus] = useState<"loading" | "saving" | "saved" | "offline">("loading");
+  const settingsCloudReadyUidRef = useRef<string | null>(null);
+  const settingsSaveTimerRef = useRef<number | null>(null);
   const [editingAccountField, setEditingAccountField] = useState<"accountName" | "username" | null>(null);
   const [accountFieldDraft, setAccountFieldDraft] = useState("");
+  const cloudApiFetch = useCallback(async (path: string, init: RequestInit = {}) => {
+    if (!user) throw new Error("Sign in to sync your Scessa settings.");
+
+    let sessionReference = getAccountSessionReference(user.uid, authAppName);
+    if (!sessionReference) {
+      await ensureAccountSession(user, authAppName, BACKEND_URL);
+      sessionReference = getAccountSessionReference(user.uid, authAppName);
+    }
+    if (!sessionReference) {
+      throw new Error("This device has no active Scessa session. Sign in again.");
+    }
+
+    const token = await getIdToken(user);
+    return fetch(`${BACKEND_URL}${path}`, {
+      ...init,
+      headers: {
+        ...(init.headers || {}),
+        Authorization: `Bearer ${token}`,
+        "X-Scessa-Session": sessionReference,
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+      },
+      cache: "no-store",
+    });
+  }, [user, authAppName]);
   const profilePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [profileShapeOpen, setProfileShapeOpen] = useState(false);
@@ -1038,7 +1101,7 @@ export default function SettingsInterface({
       Notifications: ["Push notifications", "Email notifications", "Product updates"],
       "Safety and wellbeing": ["Content preferences", "Wellbeing reminders", "Break reminders"],
       Storage: ["Storage usage", "Uploads", "Browser storage"],
-      Security: ["Password", "Locked Chats", "Authenticator App", "Text Message (SMS)", "Active Sessions", "Login History", "Passkeys", "Recovery Codes"],
+      Security: ["Password", "Locked Chats", "Authenticator App", "Text Message (SMS)", "Account Sessions", "Login History", "Passkeys", "Recovery Codes"],
       "Data controls": ["Chat history", "Export data", "Delete data"],
       "Ads controls": ["Personalised ads", "Ad preferences"],
       "Report bug": ["Bug title", "Description", "App version"],
@@ -1073,6 +1136,7 @@ export default function SettingsInterface({
 
     setSelectedItem(label);
     setActiveSubPage(subPage);
+    setSecurityPanel("overview");
     setNotice("");
 
     if (window.location.pathname !== targetPath) {
@@ -1086,6 +1150,7 @@ export default function SettingsInterface({
       const resolved = resolveSettingsPath(window.location.pathname);
       setSelectedItem(resolved.label);
       setActiveSubPage(resolved.subPage);
+      setSecurityPanel("overview");
       setSettingsSearch("");
       };
 
@@ -1110,7 +1175,17 @@ export default function SettingsInterface({
     setMounted(true);
   }, []);
 
-  // Settings now save automatically because the page no longer has a global Save button.
+  // Show the branded loader only while entering Settings. Closing Settings
+  // does not set this state; the return-to-chat flow intentionally skips it.
+  useEffect(() => {
+    if (!settingsThemeReady) return;
+    const timer = window.setTimeout(() => {
+      setSettingsOpeningLoaderComplete(true);
+    }, 520);
+    return () => window.clearTimeout(timer);
+  }, [settingsThemeReady]);
+
+  // Keep an offline local copy while synchronizing the full settings object to the account.
   useEffect(() => {
     if (!mounted) return;
     const nextValues: SettingsValues = { ...values, fontFamily: "Apostrophe Sans" };
@@ -1121,9 +1196,39 @@ export default function SettingsInterface({
         JSON.stringify(normalizeParentalControls(nextValues.parentalControls)),
       );
     } catch {
-      // Keep the current in-memory settings if browser storage is unavailable.
+      // Local storage remains a best-effort fallback when offline.
     }
   }, [mounted, values]);
+
+  useEffect(() => {
+    if (!mounted || !open || !user || settingsCloudReadyUidRef.current !== user.uid) return;
+    if (settingsSaveTimerRef.current !== null) window.clearTimeout(settingsSaveTimerRef.current);
+    setSettingsCloudStatus("saving");
+    settingsSaveTimerRef.current = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await cloudApiFetch("/api/settings", {
+            method: "PUT",
+            body: JSON.stringify({ settings: { ...values, fontFamily: "Apostrophe Sans" } }),
+          });
+          const payload = await response.json().catch(() => null);
+          if (!response.ok || !payload?.success) throw new Error(payload?.error || `Settings sync failed (HTTP ${response.status}).`);
+          setSettingsCloudStatus("saved");
+        } catch (error) {
+          setSettingsCloudStatus("offline");
+          console.error("ScessaAI cloud settings save failed:", error);
+        } finally {
+          settingsSaveTimerRef.current = null;
+        }
+      })();
+    }, 650);
+    return () => {
+      if (settingsSaveTimerRef.current !== null) {
+        window.clearTimeout(settingsSaveTimerRef.current);
+        settingsSaveTimerRef.current = null;
+      }
+    };
+  }, [mounted, open, user?.uid, values, cloudApiFetch]);
 
   useEffect(() => {
     if (!open || selectedItem !== "Storage") return;
@@ -1185,9 +1290,13 @@ export default function SettingsInterface({
     }
 
     let active = true;
+    const selectedAuth = getSelectedAuthInstance();
+    setActiveAuth(selectedAuth);
+    setAuthAppName(selectedAuth.app.name || DEFAULT_AUTH_APP_NAME);
+    setAuthReady(false);
 
     const unsubscribe = onAuthStateChanged(
-      auth,
+      selectedAuth,
       (nextUser) => {
         if (!active) return;
         setUser(nextUser);
@@ -1279,27 +1388,83 @@ export default function SettingsInterface({
   }, [onAccentColorChange, open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !authReady) return;
+    let active = true;
+    settingsCloudReadyUidRef.current = null;
+    setSettingsCloudStatus(user ? "loading" : "offline");
 
-    // Settings are intentionally disconnected from the backend.
-    // Load only this browser's saved preferences and never overwrite them
-    // with account/cloud data.
-    try {
-      const localSettings = readLocalSettings();
-      const nextValues: SettingsValues = {
-        ...DEFAULT_VALUES,
-        ...localSettings,
-        parentalControls: normalizeParentalControls(localSettings.parentalControls),
-      };
-      nextValues.fontFamily = "Apostrophe Sans";
-      setValues(nextValues);
-      onAccentColorChange?.(String(nextValues.accentColor ?? "#2563eb"));
-      setParentLinkStatus({ status: "none", email: null });
-      setParentEmail("");
-    } catch {
-      // The in-memory defaults remain available if local storage is unavailable.
-    }
-  }, [open]);
+    const loadCloudSettings = async () => {
+      let localSettings: SettingsValues = {};
+      try { localSettings = readLocalSettings(); } catch { /* defaults remain available */ }
+
+      if (!user) {
+        if (!active) return;
+        const localValues: SettingsValues = {
+          ...DEFAULT_VALUES,
+          ...localSettings,
+          parentalControls: normalizeParentalControls(localSettings.parentalControls),
+          fontFamily: "Apostrophe Sans",
+        };
+        setValues(localValues);
+        onAccentColorChange?.(String(localValues.accentColor ?? "#2563eb"));
+        return;
+      }
+
+      try {
+        let token = await getIdToken(user);
+        const roleResponse = await fetch(`${BACKEND_URL}/api/auth/supabase-role`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const rolePayload = await roleResponse.json().catch(() => null);
+        if (!roleResponse.ok || !rolePayload?.success) {
+          throw new Error(rolePayload?.error || "Could not prepare account settings sync.");
+        }
+        if (rolePayload.tokenRefreshRequired === true) token = await getIdToken(user, true);
+
+        const response = await fetch(`${BACKEND_URL}/api/settings`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.success || !payload.settings || typeof payload.settings !== "object") {
+          throw new Error(payload?.error || `Could not load cloud settings (HTTP ${response.status}).`);
+        }
+
+        if (!active) return;
+        const cloudSettings = payload.settings as SettingsValues;
+        const nextValues: SettingsValues = {
+          ...DEFAULT_VALUES,
+          ...localSettings,
+          ...cloudSettings,
+          parentalControls: normalizeParentalControls(cloudSettings.parentalControls ?? localSettings.parentalControls),
+          fontFamily: "Apostrophe Sans",
+        };
+        setValues(nextValues);
+        onAccentColorChange?.(String(nextValues.accentColor ?? "#2563eb"));
+        settingsCloudReadyUidRef.current = user.uid;
+        setSettingsCloudStatus("saved");
+      } catch (error) {
+        if (!active) return;
+        const localValues: SettingsValues = {
+          ...DEFAULT_VALUES,
+          ...localSettings,
+          parentalControls: normalizeParentalControls(localSettings.parentalControls),
+          fontFamily: "Apostrophe Sans",
+        };
+        setValues(localValues);
+        setSettingsCloudStatus("offline");
+        console.error("ScessaAI cloud settings load failed:", error);
+        setNotice(error instanceof Error ? `${error.message} Your local settings remain available.` : "Cloud settings are unavailable. Local settings remain available.");
+      }
+    };
+
+    void loadCloudSettings();
+    return () => {
+      active = false;
+      settingsCloudReadyUidRef.current = null;
+    };
+  }, [open, authReady, user, onAccentColorChange, setNotice]);
 
   useEffect(() => {
     const syncCurrentDay = () => {
@@ -1734,7 +1899,7 @@ export default function SettingsInterface({
       window.localStorage.setItem(PARENTAL_CONTROLS_STORAGE_KEY, JSON.stringify(DEFAULT_PARENTAL_CONTROLS));
       setParentLinkStatus({ status: "none", email: null });
       setParentEmail("");
-      setNotice("Settings restored to their default values on this device. Cloud sync is disconnected.");
+      setNotice("Settings restored to their default values. Account synchronization is queued.");
     } catch {
       setNotice("Default settings are active for this session, but could not be saved locally.");
     }
@@ -1857,8 +2022,8 @@ export default function SettingsInterface({
   function openMemoryManager() {
     closeFloatingSheets();
     memoryLoadRequestRef.current += 1;
-    setMemoryDraft(String(readLocalSettings().memorySummary ?? ""));
-    setMemoryLoadError("Memory is currently stored only on this device. Account sync is disconnected.");
+    setMemoryDraft(String(values.memorySummary ?? ""));
+    setMemoryLoadError(settingsCloudStatus === "offline" && user ? "Cloud sync is unavailable right now. Your summary remains saved locally." : "");
     setMemorySaveError("");
     setMemoryLoading(false);
     setMemoryOpen(true);
@@ -1883,7 +2048,7 @@ export default function SettingsInterface({
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextValues));
       setMemorySaving(false);
       setMemoryOpen(false);
-      setNotice("Memory summary saved on this device. Account sync is disconnected.");
+      setNotice("Memory summary saved. Account synchronization is queued.");
     } catch {
       setMemorySaving(false);
       setMemorySaveError("The summary could not be saved in this browser. Check available storage and try again.");
@@ -2515,19 +2680,31 @@ export default function SettingsInterface({
     const guardianLinked = parentLinkStatus.status === "linked";
     const invitationPending = parentLinkStatus.status === "pending";
 
-    const inviteParent = () => {
+    const inviteParent = async () => {
       const email = parentEmail.trim().toLowerCase();
-      if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         setNotice("Enter a valid parent or guardian email address.");
         return;
       }
-      setNotice("Parent invitations are temporarily disconnected. Your email has not been sent or stored.");
+      try {
+        const response = await cloudApiFetch("/api/parent-invitations", {
+          method: "POST",
+          body: JSON.stringify({ email }),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.success) throw new Error(payload?.error || "Could not save the invitation request.");
+        setParentLinkStatus({ status: "pending", email });
+        setParentEmail(email);
+        setNotice(payload.message || "Invitation request saved. Email delivery is not configured yet, so no email has been sent.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not save the invitation request.");
+      }
     };
 
     const statusDescription = guardianLinked
       ? `Linked with ${parentLinkStatus.email ?? "your parent or guardian"}.`
       : invitationPending
-        ? `Invitation sent to ${parentLinkStatus.email ?? "your parent or guardian"}. Waiting for them to verify and accept.`
+        ? `Invitation request saved for ${parentLinkStatus.email ?? "your parent or guardian"}. Email delivery is waiting for server configuration.`
         : "Invite a parent or legal guardian to link their ScessaAI account.";
 
     return (
@@ -2865,10 +3042,54 @@ export default function SettingsInterface({
   }
 
   function renderSecurity() {
+    if (securityPanel === "sessions") {
+      return (
+        <div className="space-y-4 px-3 pb-5">
+          <button
+            type="button"
+            onClick={() => setSecurityPanel("overview")}
+            className="inline-flex h-8 items-center gap-2 rounded-full px-3 text-[12px] font-medium text-neutral-500 transition hover:bg-neutral-500/10 hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            <Icon name="back" size={14} />
+            Back to Security
+          </button>
+          <AccountSessionsPanel
+            user={user}
+            authAppName={authAppName}
+            activeAuth={activeAuth}
+            dark={theme === "Dark"}
+            accent={accent}
+          />
+        </div>
+      );
+    }
+
+    if (securityPanel === "history") {
+      return (
+        <div className="space-y-4 px-3 pb-5">
+          <button
+            type="button"
+            onClick={() => setSecurityPanel("overview")}
+            className="inline-flex h-8 items-center gap-2 rounded-full px-3 text-[12px] font-medium text-neutral-500 transition hover:bg-neutral-500/10 hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
+            <Icon name="back" size={14} />
+            Back to Security
+          </button>
+          <LoginHistoryPanel
+            user={user}
+            authAppName={authAppName}
+            activeAuth={activeAuth}
+            dark={theme === "Dark"}
+            accent={accent}
+          />
+        </div>
+      );
+    }
+
     const securityOptions = [
       {
         label: "Password",
-        description: "Change or update the password used to sign in to your ScessaAI account.",
+        description: "Change or update the password used to sign in to your Scessa account.",
         action: "Change",
         notice: "Password changes will be available when the secure Firebase password-update flow is connected.",
       },
@@ -2891,18 +3112,6 @@ export default function SettingsInterface({
         notice: "SMS verification requires a verified phone number and a connected authentication provider.",
       },
       {
-        label: "Active Sessions",
-        description: "Review devices and browsers currently signed in to your ScessaAI account.",
-        action: "Review",
-        notice: "Active session management requires server-side session tracking and revocation.",
-      },
-      {
-        label: "Login History",
-        description: "Review recent sign-ins and security-related account activity.",
-        action: "View",
-        notice: "Login history will appear when verified authentication events are recorded by the backend.",
-      },
-      {
         label: "Passkeys",
         description: "Set up passkey sign-in using a supported device or security key.",
         action: "Add",
@@ -2920,7 +3129,7 @@ export default function SettingsInterface({
       <div className="space-y-5 px-3 pb-5">
         <GeneralSection
           title="Account security"
-          description="Manage the sign-in and account-protection methods available for your ScessaAI account."
+          description="Manage the sign-in and account-protection methods available for your Scessa account."
         >
           <div className="space-y-0">
             {securityOptions.map((item) => (
@@ -2937,8 +3146,43 @@ export default function SettingsInterface({
             ))}
           </div>
         </GeneralSection>
+
+        <GeneralSection
+          title="Sessions"
+          description="Review devices and recent sign-ins connected to your Scessa account."
+        >
+          <div className="space-y-1">
+            <SettingRow
+              label="Account Sessions"
+              description="See active devices and browsers, sign out a selected device, or end other and all sessions."
+            >
+              <button
+                type="button"
+                onClick={() => setSecurityPanel("sessions")}
+                className="flex min-h-[38px] items-center justify-end gap-1.5 rounded-full px-3 py-2 text-[12px] font-medium text-neutral-600 transition hover:bg-neutral-500/10 dark:text-neutral-300"
+              >
+                Manage
+                <Icon name="chevron" size={15} />
+              </button>
+            </SettingRow>
+            <SettingRow
+              label="Login History"
+              description="Review successful sign-ins, devices, providers, and session status."
+            >
+              <button
+                type="button"
+                onClick={() => setSecurityPanel("history")}
+                className="flex min-h-[38px] items-center justify-end gap-1.5 rounded-full px-3 py-2 text-[12px] font-medium text-neutral-600 transition hover:bg-neutral-500/10 dark:text-neutral-300"
+              >
+                View
+                <Icon name="chevron" size={15} />
+              </button>
+            </SettingRow>
+          </div>
+        </GeneralSection>
+
         <p className="px-3 text-[11px] leading-5 text-neutral-400">
-          These controls are currently interface previews. Password changes, multi-factor authentication, passkeys, session revocation, and recovery codes must be connected to verified authentication services before they can change account security.
+          Account Sessions and successful sign-in history use verified device-session records. Other security controls will become active when their verified authentication services are connected.
         </p>
       </div>
     );
@@ -3012,7 +3256,7 @@ export default function SettingsInterface({
           <Toggle label="Ad measurement" checked={Boolean(values.adsMeasurement)} onChange={(next) => setValue("adsMeasurement", next)} accent={accent} />
         </SettingRow>
         <p className="px-3 pt-2 text-[11px] leading-5 text-neutral-400">
-          These choices are saved on this device only. Account sync and advertising-service integration are disconnected.
+          These preferences sync to your account. Advertising controls take effect only when an advertising service is connected.
         </p>
       </div>
     );
@@ -3072,7 +3316,7 @@ export default function SettingsInterface({
           Prepare report
         </button>
         <p className="mt-3 text-[11px] leading-5 text-neutral-400">
-          Report submission is paused unless the parent app provides an active report handler.
+          Reports are submitted securely to your ScessaAI account support queue.
         </p>
       </GeneralSection>
     );
@@ -3086,31 +3330,37 @@ export default function SettingsInterface({
     setEditingAccountField(field);
   }
 
-  function saveAccountField() {
+  async function saveAccountField() {
     if (!editingAccountField) return;
-
+    if (!user) { setNotice("Sign in before updating your account profile."); return; }
     const nextValue = accountFieldDraft.trim();
-    if (!nextValue) {
-      setNotice("This field cannot be empty.");
+    if (!nextValue) { setNotice("This field cannot be empty."); return; }
+
+    const field = editingAccountField;
+    const normalizedUsername = nextValue.replace(/^@/, "").toLowerCase();
+    if (field === "username" && !/^[a-z0-9_]{3,20}$/.test(normalizedUsername)) {
+      setNotice("Username must be 3–20 characters and use only lowercase letters, numbers, or underscores.");
       return;
     }
 
-    if (editingAccountField === "username" && /\\s/.test(nextValue)) {
-      setNotice("Username cannot contain spaces.");
-      return;
-    }
-
-    const nextValues = { ...values, [editingAccountField]: nextValue };
-    setValues(nextValues);
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextValues));
-      setNotice("Account detail saved on this device only. Account sync is disconnected.");
-    } catch {
-      setNotice("Account detail changed for this session, but could not be saved locally.");
+      const response = await cloudApiFetch("/api/account", {
+        method: "PATCH",
+        body: JSON.stringify(field === "accountName" ? { displayName: nextValue } : { username: normalizedUsername }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.success) throw new Error(payload?.error || "Could not update account details.");
+      const account = payload.account || {};
+      setValues((current) => ({
+        ...current,
+        ...(field === "accountName" ? { accountName: account.displayName || nextValue } : { username: account.username || normalizedUsername }),
+      }));
+      setNotice("Account details updated successfully.");
+      setEditingAccountField(null);
+      setAccountFieldDraft("");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Account details could not be updated.");
     }
-
-    setEditingAccountField(null);
-    setAccountFieldDraft("");
   }
 
   function handleProfilePhotoChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -3301,7 +3551,25 @@ export default function SettingsInterface({
       return;
     }
 
-    setReportError("Bug-report submission is disconnected. Your report has not been sent.");
+    if (!user) { setReportError("Sign in before submitting a report."); return; }
+    setReportBusy(true);
+    setReportError("");
+    try {
+      const response = await cloudApiFetch("/api/reports", {
+        method: "POST",
+        body: JSON.stringify({ title, description, type: reportType, appVersion: "ScessaAI Web" }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.success) throw new Error(payload?.error || "Could not submit your report.");
+      setReportTitle("");
+      setReportDescription("");
+      setReportOpen(false);
+      setNotice("Your report was submitted successfully.");
+    } catch (error) {
+      setReportError(error instanceof Error ? error.message : "Your report could not be submitted.");
+    } finally {
+      setReportBusy(false);
+    }
   }
 
   const customStyle: CSSProperties = {
@@ -3334,6 +3602,19 @@ export default function SettingsInterface({
     marketingPrivacy: "These marketing choices are saved on this device only. Email delivery requires a configured messaging provider.",
   };
 
+  if (!settingsThemeReady || !settingsOpeningLoaderComplete) {
+    return (
+      <div
+        className={`fixed inset-0 z-[1200] flex h-dvh min-h-dvh w-full items-center justify-center ${
+          theme === "Dark" ? "bg-[#09090b]" : "bg-white"
+        }`}
+        aria-label="Opening Settings"
+      >
+        <ScessaLogoLoader theme={theme} label="Opening Settings" size={72} />
+      </div>
+    );
+  }
+
   return (
     <div
       className="relative h-dvh min-h-dvh w-full overflow-hidden"
@@ -3344,6 +3625,7 @@ export default function SettingsInterface({
       }}
     >
 
+      <span className="sr-only" aria-live="polite">{settingsCloudStatus === "saving" ? "Saving settings to your account" : settingsCloudStatus === "saved" ? "Settings synced to your account" : settingsCloudStatus === "offline" ? "Cloud settings unavailable; using local settings" : "Loading account settings"}</span>
       <style>{`
         /* Every setting option is a distinct, soft-grey rounded rectangle. */
         .settings-content .settings-option-bubble,
@@ -3531,7 +3813,13 @@ export default function SettingsInterface({
         <div className={`settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${theme === "Dark" ? "bg-neutral-900" : "bg-white"}`}>
           <header className="flex min-h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex min-w-0 items-center">
-              <h2 className="truncate text-[27px] font-semibold tracking-[-0.045em]">{selectedItem}</h2>
+              <h2 className="truncate text-[27px] font-semibold tracking-[-0.045em]">
+                  {selectedItem === "Security" && securityPanel === "sessions"
+                    ? "Account Sessions"
+                    : selectedItem === "Security" && securityPanel === "history"
+                      ? "Login History"
+                      : selectedItem}
+                </h2>
             </div>
             <button
               type="button"
