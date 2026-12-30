@@ -3691,7 +3691,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       {/* Central chat search sheet */}
       {chatSearchOpen && (
         <div
-          className="fixed inset-0 z-[320] flex items-start justify-center bg-black/25 px-4 pt-[min(18vh,150px)] backdrop-blur-[2px]"
+          className="scessaai-chat-search-overlay fixed inset-0 z-[320] flex items-start justify-center bg-black/25 px-4 pt-[min(18vh,150px)] backdrop-blur-[2px]"
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeChatSheets();
@@ -3702,7 +3702,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             role="dialog"
             aria-modal="true"
             aria-label="Search chats"
-            className="w-full max-w-[560px] overflow-hidden rounded-[20px] border shadow-[0_24px_80px_rgba(0,0,0,0.22)]"
+            className="scessaai-chat-search-sheet w-full max-w-[560px] overflow-hidden rounded-[20px] border shadow-[0_24px_80px_rgba(0,0,0,0.22)]"
             style={appearance === "dark"
               ? { backgroundColor: "#1d1d21", borderColor: "rgba(255,255,255,0.13)", color: "#f4f4f5" }
               : { backgroundColor: "#ffffff", borderColor: "rgba(0,0,0,0.09)", color: "#171717" }}
@@ -3771,7 +3771,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             role="dialog"
             aria-modal="false"
             aria-label="Your chats"
-            className="absolute left-[84px] top-[78px] flex max-h-[min(72vh,620px)] w-[min(340px,calc(100vw-104px))] flex-col overflow-hidden rounded-[18px] border shadow-[0_18px_58px_rgba(0,0,0,0.18)] max-[640px]:left-[64px] max-[640px]:top-[68px]"
+            className="scessaai-chat-history-sheet absolute left-[84px] top-[78px] flex max-h-[min(72vh,620px)] w-[min(340px,calc(100vw-104px))] flex-col overflow-hidden rounded-[18px] border shadow-[0_18px_58px_rgba(0,0,0,0.18)] max-[640px]:left-[64px] max-[640px]:top-[68px]"
             style={appearance === "dark"
               ? { backgroundColor: "#1d1d21", borderColor: "rgba(255,255,255,0.13)", color: "#f4f4f5" }
               : { backgroundColor: "#ffffff", borderColor: "rgba(0,0,0,0.09)", color: "#171717" }}
@@ -5157,7 +5157,151 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             background: #17171b !important;
             border-color: rgba(255,255,255,0.12) !important;
           }
+          /* Keep the Message menu and Upgrade action available beside the mobile menu trigger. */
           .scessaai-chat-header-actions {
+            display: flex !important;
+            flex: 0 0 auto !important;
+            align-items: center !important;
+            gap: 5px !important;
+            margin-left: auto !important;
+            min-width: 0 !important;
+          }
+          .scessaai-chat-header-actions > div {
+            display: block !important;
+            flex: 0 0 auto !important;
+          }
+          .scessaai-chat-header-actions > button:not(.scessaai-chat-upgrade) {
+            display: none !important;
+          }
+          .scessaai-chat-header-actions .scessaai-chat-upgrade {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            height: 34px !important;
+            min-height: 34px !important;
+            padding: 0 11px !important;
+            font-size: 11px !important;
+            white-space: nowrap !important;
+          }
+          .scessaai-chat-header-actions .scessaai-chat-header-message-menu > button {
+            display: inline-flex !important;
+            width: 36px !important;
+            min-width: 36px !important;
+            height: 36px !important;
+            min-height: 36px !important;
+          }
+
+          /* Keep every floating sheet inside the mobile viewport. */
+          .scessaai-chat-search-overlay {
+            align-items: center !important;
+            justify-content: center !important;
+            padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) !important;
+          }
+          .scessaai-chat-search-sheet {
+            width: 100% !important;
+            max-width: min(560px, calc(100vw - 24px)) !important;
+            max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow: hidden !important;
+          }
+          .scessaai-chat-search-sheet > div:last-child {
+            min-height: 0 !important;
+            max-height: calc(100dvh - 110px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-y: auto !important;
+          }
+          .scessaai-chat-history-sheet {
+            position: absolute !important;
+            left: 12px !important;
+            right: 12px !important;
+            top: calc(62px + env(safe-area-inset-top)) !important;
+            bottom: max(12px, env(safe-area-inset-bottom)) !important;
+            width: auto !important;
+            max-width: none !important;
+            max-height: none !important;
+            min-height: 0 !important;
+          }
+          .scessaai-chat-header-message-menu {
+            position: fixed !important;
+            top: calc(58px + env(safe-area-inset-top)) !important;
+            right: 12px !important;
+            left: auto !important;
+            bottom: auto !important;
+            width: min(220px, calc(100vw - 24px)) !important;
+            max-width: calc(100vw - 24px) !important;
+            max-height: calc(100dvh - 78px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          .scessaai-chat-popover[role="dialog"],
+          .scessaai-chat-popover[aria-label="Composer options"] {
+            position: fixed !important;
+            left: 12px !important;
+            right: 12px !important;
+            top: auto !important;
+            bottom: calc(104px + env(safe-area-inset-bottom)) !important;
+            width: auto !important;
+            max-width: 440px !important;
+            max-height: calc(100dvh - 160px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          .scessaai-chat-popover[role="dialog"] {
+            display: flex !important;
+          }
+          .scessaai-message-more-menu {
+            position: fixed !important;
+            left: 12px !important;
+            right: 12px !important;
+            top: auto !important;
+            bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+            width: auto !important;
+            max-width: 340px !important;
+            max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          .scessaai-chat-conversation-scroll [aria-label="Web search sources"] {
+            position: fixed !important;
+            left: 12px !important;
+            right: 12px !important;
+            top: auto !important;
+            bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+            width: auto !important;
+            max-width: 420px !important;
+            max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            overflow-y: auto !important;
+          }
+          .scessaai-profile-menu {
+            max-width: calc(100vw - 32px) !important;
+            max-height: calc(100dvh - 112px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          .scessaai-account-switch-float,
+          .scessaai-profile-help-submenu {
+            position: fixed !important;
+            left: 12px !important;
+            right: 12px !important;
+            top: 50% !important;
+            bottom: auto !important;
+            width: auto !important;
+            max-width: 320px !important;
+            max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+            transform: translateY(-50%) !important;
+          }
+          .scessaai-profile-help-submenu::before,
+          .scessaai-account-switch-float::before {
             display: none !important;
           }
 
@@ -5966,7 +6110,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
                   {messageMenuOpen && (
                     <div
-                      className="scessaai-chat-popover absolute right-0 top-[52px] z-[70] w-[220px] rounded-[22px] border p-2 shadow-[0_8px_28px_rgba(0,0,0,0.08)]"
+                      className="scessaai-chat-popover scessaai-chat-header-message-menu absolute right-0 top-[52px] z-[70] w-[220px] rounded-[22px] border p-2 shadow-[0_8px_28px_rgba(0,0,0,0.08)]"
                       style={appearance === "dark"
                         ? { backgroundColor: "#222226", borderColor: "#4a4a53", color: "#e4e4e7" }
                         : { backgroundColor: "#ffffff", borderColor: "#e7e7e7", color: "#171717" }}
