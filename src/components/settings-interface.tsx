@@ -286,6 +286,7 @@ const GROUPS = [
   {
     title: "ACCOUNT",
     items: [
+      "Billing",
       "Usage & Limits",
       "Parental controls",
       "Account",
@@ -316,6 +317,7 @@ const SETTINGS_ROUTE_SLUGS: Record<string, string> = {
   Appearance: "appearance",
   "Accent color": "accent-color",
   Fonts: "fonts",
+  Billing: "billing",
   "Usage & Limits": "usage-and-limits",
   "Parental controls": "parental-controls",
   Account: "account",
@@ -357,6 +359,7 @@ const ICONS: Record<string, string> = {
   Appearance: "/icons/appearance.svg",
   "Accent color": "/icons/accent-color.svg",
   Fonts: "/icons/fonts.svg",
+  Billing: "/icons/billing.svg",
   "Usage & Limits": "/icons/usage-analytics.svg",
   "Parental controls": "/icons/parental-controls.svg",
   Account: "/icons/manage-accounts.svg",
@@ -698,7 +701,9 @@ export default function SettingsInterface({
   onAccentColorChange,
 }: SettingsInterfaceProps) {
   const router = useRouter();
-  const settingsHistoryDepthRef = useRef(0);
+  const onAccentColorChangeRef = useRef(onAccentColorChange);
+  onAccentColorChangeRef.current = onAccentColorChange;
+  const settingsRootRef = useRef<HTMLDivElement | null>(null);
   const closeSettings = useCallback(() => {
     let openedFromChat = false;
     try {
@@ -714,12 +719,10 @@ export default function SettingsInterface({
         // Returning to Chat intentionally skips the workspace logo loader.
       }
     }
-    const historySteps = settingsHistoryDepthRef.current + 1;
-    if (openedFromChat && window.history.length > historySteps) {
-      window.history.go(-historySteps);
-    } else {
-      router.replace("/chat");
-    }
+    // Do not calculate a number of history entries to skip. Browser Back can
+    // move between Settings sections, so that count becomes stale and can make
+    // the Settings Back control jump to the wrong route or appear unresponsive.
+    router.replace("/chat");
   }, [router]);
   const open = true;
   const [selectedItem, setSelectedItem] = useState(initialSelectedItem);
@@ -1079,6 +1082,7 @@ export default function SettingsInterface({
     Appearance: "Choose light, dark, or system appearance.",
     "Accent color": "Choose the main interface accent colour.",
     Fonts: "Choose typography across the interface.",
+    Billing: "View your Scessa plan and billing information.",
     "Usage & Limits": "Review monthly usage, daily activity, plugin usage, and analytics.",
     "Parental controls": "Link a parent or legal guardian to your ScessaAI account.",
     Account: "",
@@ -1151,7 +1155,6 @@ export default function SettingsInterface({
 
     if (window.location.pathname !== targetPath) {
       window.history.pushState({ ScessaAISettings: true }, "", targetPath);
-      settingsHistoryDepthRef.current += 1;
     }
   };
 
@@ -1176,24 +1179,14 @@ export default function SettingsInterface({
   const setValue = useCallback((key: string, value: unknown) => {
     setValues((current) => ({ ...current, [key]: value }));
     if (key === "accentColor" && typeof value === "string") {
-      onAccentColorChange?.(value);
+      onAccentColorChangeRef.current?.(value);
     }
     setNotice("");
-  }, [onAccentColorChange, setNotice]);
+  }, [setNotice]);
 
   useEffect(() => {
     setMounted(true);
   }, []);
-
-  // Show the branded loader only while entering Settings. Closing Settings
-  // does not set this state; the return-to-chat flow intentionally skips it.
-  useEffect(() => {
-    if (!settingsThemeReady) return;
-    const timer = window.setTimeout(() => {
-      setSettingsOpeningLoaderComplete(true);
-    }, 520);
-    return () => window.clearTimeout(timer);
-  }, [settingsThemeReady]);
 
   // Keep an offline local copy while synchronizing the full settings object to the account.
   useEffect(() => {
@@ -1377,25 +1370,35 @@ export default function SettingsInterface({
       const pageBackground = isDark ? "#09090b" : "#ffffff";
       const pageForeground = isDark ? "#f4f4f5" : "#171717";
       document.documentElement.setAttribute("data-scessaai-app-theme", resolvedTheme);
+      document.documentElement.classList.toggle("dark", isDark);
       document.documentElement.style.colorScheme = isDark ? "dark" : "light";
       document.documentElement.style.backgroundColor = pageBackground;
+      document.documentElement.style.setProperty("--scessaai-page-background", pageBackground);
+      document.documentElement.style.setProperty("--scessaai-page-foreground", pageForeground);
       document.body.style.backgroundColor = pageBackground;
       document.body.style.color = pageForeground;
       setValues(savedValues);
       setSystemDark(window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
-      onAccentColorChange?.(String(savedValues.accentColor ?? "#2563eb"));
+      onAccentColorChangeRef.current?.(String(savedValues.accentColor ?? "#2563eb"));
       setSettingsThemeReady(true);
+      setSettingsOpeningLoaderComplete(true);
     } catch {
       // Keep the current app-wide theme when local preference data is unavailable.
       const resolvedTheme = document.documentElement.getAttribute("data-scessaai-app-theme") === "Dark" ? "Dark" : "Light";
       const isDark = resolvedTheme === "Dark";
+      const pageBackground = isDark ? "#09090b" : "#ffffff";
+      const pageForeground = isDark ? "#f4f4f5" : "#171717";
+      document.documentElement.classList.toggle("dark", isDark);
       document.documentElement.style.colorScheme = isDark ? "dark" : "light";
-      document.documentElement.style.backgroundColor = isDark ? "#09090b" : "#ffffff";
-      document.body.style.backgroundColor = isDark ? "#09090b" : "#ffffff";
-      document.body.style.color = isDark ? "#f4f4f5" : "#171717";
+      document.documentElement.style.backgroundColor = pageBackground;
+      document.documentElement.style.setProperty("--scessaai-page-background", pageBackground);
+      document.documentElement.style.setProperty("--scessaai-page-foreground", pageForeground);
+      document.body.style.backgroundColor = pageBackground;
+      document.body.style.color = pageForeground;
       setSettingsThemeReady(true);
+      setSettingsOpeningLoaderComplete(true);
     }
-  }, [onAccentColorChange, open]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !authReady) return;
@@ -1416,7 +1419,7 @@ export default function SettingsInterface({
           fontFamily: "Apostrophe Sans",
         };
         setValues(localValues);
-        onAccentColorChange?.(String(localValues.accentColor ?? "#2563eb"));
+        onAccentColorChangeRef.current?.(String(localValues.accentColor ?? "#2563eb"));
         return;
       }
 
@@ -1451,7 +1454,7 @@ export default function SettingsInterface({
           fontFamily: "Apostrophe Sans",
         };
         setValues(nextValues);
-        onAccentColorChange?.(String(nextValues.accentColor ?? "#2563eb"));
+        onAccentColorChangeRef.current?.(String(nextValues.accentColor ?? "#2563eb"));
         settingsCloudReadyUidRef.current = user.uid;
         setSettingsCloudStatus("saved");
       } catch (error) {
@@ -1474,7 +1477,7 @@ export default function SettingsInterface({
       active = false;
       settingsCloudReadyUidRef.current = null;
     };
-  }, [open, authReady, user, onAccentColorChange, setNotice]);
+  }, [open, authReady, user, setNotice]);
 
   useEffect(() => {
     const syncCurrentDay = () => {
@@ -1579,6 +1582,7 @@ export default function SettingsInterface({
   }, [open, floatingOptionMenu]);
 
   useLayoutEffect(() => {
+    if (!settingsThemeReady) return;
     const root = document.documentElement;
 
     // Appearance is an app-wide preference. Settings resolves "System default"
@@ -1587,8 +1591,11 @@ export default function SettingsInterface({
     const isDark = theme === "Dark";
     const pageBackground = isDark ? "#09090b" : "#ffffff";
     root.setAttribute("data-scessaai-app-theme", theme);
+    root.classList.toggle("dark", isDark);
     root.style.colorScheme = isDark ? "dark" : "light";
     root.style.backgroundColor = pageBackground;
+    root.style.setProperty("--scessaai-page-background", pageBackground);
+    root.style.setProperty("--scessaai-page-foreground", isDark ? "#f4f4f5" : "#171717");
     document.body.style.backgroundColor = pageBackground;
     document.body.style.color = isDark ? "#f4f4f5" : "#171717";
 
@@ -1860,62 +1867,69 @@ export default function SettingsInterface({
       // The Settings theme is scoped to its dialog; app-wide accent and
       // typography preferences remain available after the dialog closes.
     };
-  }, [mounted, theme, accent, font.family, font.style]);
+  }, [mounted, settingsThemeReady, theme, accent, font.family, font.style]);
 
   useEffect(() => {
     if (!mounted) return;
 
     const tooltipMedia = window.matchMedia("(max-width: 767px), (hover: none), (pointer: coarse)");
-    const clearTooltips = (root: ParentNode) => {
-      if (root instanceof HTMLElement && root.matches("[title], [data-scessaai-tooltip]")) {
-        root.removeAttribute("title");
-      }
-      root.querySelectorAll<HTMLElement>("[title]").forEach((element) => {
-        const title = (element.getAttribute("title") || "").trim();
-        if (title && !element.hasAttribute("data-scessaai-tooltip")) {
+    const normalizeButtonTooltip = (element: HTMLButtonElement) => {
+      if (element.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) return;
+
+      const title = (element.getAttribute("title") || "").trim();
+      const ariaLabel = (element.getAttribute("aria-label") || "").trim();
+      const existingTooltip = (element.getAttribute("data-scessaai-tooltip") || "").trim();
+
+      // Keep tooltip mutation idempotent. The observer deliberately does not
+      // watch data-scessaai-tooltip, because this routine writes that attribute.
+      if (tooltipMedia.matches) {
+        if (title && !existingTooltip) {
           element.setAttribute("data-scessaai-tooltip", title);
         }
-        element.removeAttribute("title");
-      });
-    };
-    const applyTooltips = (root: ParentNode) => {
-      // Touch/mobile layouts do not display hover tooltips or native title hints.
-      if (tooltipMedia.matches) {
-        clearTooltips(root);
+        if (title) element.removeAttribute("title");
         return;
       }
 
-      const buttons = root.querySelectorAll<HTMLButtonElement>("button");
-      buttons.forEach((element) => {
-        if (element.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) return;
-        const label = (element.getAttribute("aria-label") || element.getAttribute("title") || "").trim();
-        if (!element.hasAttribute("data-scessaai-tooltip") && !label) return;
-        if (label) element.setAttribute("data-scessaai-tooltip", label);
-        if (element.hasAttribute("title")) element.removeAttribute("title");
-      });
+      const label = ariaLabel || title || existingTooltip;
+      if (label && existingTooltip !== label) {
+        element.setAttribute("data-scessaai-tooltip", label);
+      }
+      if (title) element.removeAttribute("title");
     };
 
-    applyTooltips(document);
+    const applyTooltips = (root: ParentNode) => {
+      const buttons: HTMLButtonElement[] = [];
+      if (root instanceof HTMLButtonElement) buttons.push(root);
+      root.querySelectorAll<HTMLButtonElement>("button").forEach((button) => buttons.push(button));
+      buttons.forEach(normalizeButtonTooltip);
+    };
+
+    const settingsRoot = settingsRootRef.current;
+    if (!settingsRoot) return;
+
+    applyTooltips(settingsRoot);
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         if (record.type === "childList") {
           record.addedNodes.forEach((node) => {
             if (node instanceof HTMLElement) applyTooltips(node);
           });
-        }
-        if (record.type === "attributes" && record.target instanceof HTMLElement) {
-          applyTooltips(record.target.parentElement ?? document);
+        } else if (record.type === "attributes" && record.target instanceof HTMLButtonElement) {
+          // Normalize only the button whose accessible label/title changed;
+          // rescanning the entire parent subtree on every mutation is wasteful.
+          normalizeButtonTooltip(record.target);
         }
       }
     });
-    observer.observe(document.body, {
+    observer.observe(settingsRoot, {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["aria-label", "title", "data-scessaai-tooltip"],
+      // Do NOT observe data-scessaai-tooltip: that attribute is maintained here.
+      attributeFilter: ["aria-label", "title"],
     });
 
-    const handleTooltipModeChange = () => applyTooltips(document);
+    const handleTooltipModeChange = () => applyTooltips(settingsRoot);
     tooltipMedia.addEventListener("change", handleTooltipModeChange);
     return () => {
       observer.disconnect();
@@ -1928,7 +1942,7 @@ export default function SettingsInterface({
   function resetSettings() {
     const defaults = { ...DEFAULT_VALUES };
     setValues(defaults);
-    onAccentColorChange?.(String(defaults.accentColor ?? "#2563eb"));
+    onAccentColorChangeRef.current?.(String(defaults.accentColor ?? "#2563eb"));
 
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
@@ -3553,6 +3567,28 @@ export default function SettingsInterface({
     );
   }
 
+  function renderBilling() {
+    return (
+      <div className="space-y-5 px-4 pb-5">
+        <Section title="Billing" description="Your Scessa plan and billing information will be organised here.">
+          <div className="settings-option-bubble rounded-[18px] px-4 py-6 sm:px-5">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-500/10">
+                <Icon name="Billing" size={19} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold">Billing overview</p>
+                <p className="mt-1 text-[12px] leading-5 text-neutral-500">
+                  Plan information, invoices, and payment settings will appear in this section when the billing service is connected.
+                </p>
+              </div>
+            </div>
+          </div>
+        </Section>
+      </div>
+    );
+  }
+
   function renderSelectedContent() {
     if (selectedItem === "Personalisation") return activeSubPage === "advanced" ? renderAdvanced() : renderPersonalisation();
     if (selectedItem === "Memory") return renderMemory();
@@ -3560,6 +3596,7 @@ export default function SettingsInterface({
     if (selectedItem === "Appearance") return renderAppearance();
     if (selectedItem === "Accent color") return renderAccent();
     if (selectedItem === "Fonts") return renderFonts();
+    if (selectedItem === "Billing") return renderBilling();
     if (selectedItem === "Usage & Limits") return renderUsage();
     if (selectedItem === "Parental controls") return renderParental();
     if (selectedItem === "Account") return renderAccount();
@@ -3641,18 +3678,18 @@ export default function SettingsInterface({
   if (!settingsThemeReady || !settingsOpeningLoaderComplete) {
     return (
       <div
-        className={`fixed inset-0 z-[1200] flex h-dvh min-h-dvh w-full items-center justify-center ${
-          theme === "Dark" ? "bg-[#09090b]" : "bg-white"
-        }`}
+        className="fixed inset-0 z-[1200] flex h-dvh min-h-dvh w-full items-center justify-center"
+        style={{ backgroundColor: "var(--scessaai-page-background, #ffffff)" }}
         aria-label="Opening Settings"
       >
-        <ScessaLogoLoader theme={theme} label="Opening Settings" size={72} />
+        <ScessaLogoLoader label="Opening Settings" size={72} />
       </div>
     );
   }
 
   return (
     <div
+      ref={settingsRootRef}
       className="relative h-dvh min-h-dvh w-full overflow-hidden"
       style={{
         backgroundColor: theme === "Dark" ? "#09090b" : "#ffffff",
@@ -3757,6 +3794,29 @@ export default function SettingsInterface({
         }
         [data-settings-theme="Dark"] .settings-sidebar-nav::-webkit-scrollbar-thumb {
           background: #52525b;
+        }
+        .settings-content > header {
+          position: relative;
+          z-index: 5;
+          isolation: isolate;
+        }
+        .settings-content > header::after {
+          content: "";
+          position: absolute;
+          left: 0;
+          right: 0;
+          top: 100%;
+          height: 82px;
+          pointer-events: none;
+          z-index: 2;
+          background: linear-gradient(180deg, rgba(255,255,255,.60) 0%, rgba(255,255,255,.28) 48%, rgba(255,255,255,0) 100%);
+        }
+        [data-settings-theme="Dark"] .settings-content > header::after {
+          background: linear-gradient(180deg, rgba(24,24,27,.66) 0%, rgba(24,24,27,.30) 48%, rgba(24,24,27,0) 100%);
+        }
+        .settings-content > main {
+          position: relative;
+          z-index: 1;
         }
         .settings-mobile-sidebar-trigger,
         .settings-mobile-sidebar-close,
@@ -3909,6 +3969,24 @@ export default function SettingsInterface({
         [data-settings-theme] button:not(:disabled):active {
           background-color:rgba(128,128,128,.14) !important;
           border-color:rgba(128,128,128,.22) !important;
+        }
+        /* Interactive settings controls always use the hand cursor. */
+        [data-settings-theme] button:not(:disabled),
+        [data-settings-theme] a[href],
+        [data-settings-theme] [role="button"]:not([aria-disabled="true"]),
+        [data-settings-theme] [role="menuitem"]:not([aria-disabled="true"]),
+        [data-settings-theme] [role="option"]:not([aria-disabled="true"]),
+        [data-settings-theme] summary,
+        [data-settings-theme] select,
+        [data-settings-theme] label[for],
+        [data-settings-theme] input[type="checkbox"],
+        [data-settings-theme] input[type="radio"],
+        [data-settings-theme] input[type="range"] {
+          cursor: pointer !important;
+        }
+        [data-settings-theme] button:disabled,
+        [data-settings-theme] [aria-disabled="true"] {
+          cursor: not-allowed !important;
         }
         @media (max-width: 767px) {
           [data-settings-theme], [data-settings-theme] * { scrollbar-width:none !important; -ms-overflow-style:none !important; }

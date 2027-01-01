@@ -4,7 +4,7 @@ import Image from "next/image";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ChangeEvent,
   DragEvent as ReactDragEvent,
@@ -474,6 +474,74 @@ interface ChatMessage {
   text: string;
   sources?: WebSource[];
   isStreaming?: boolean;
+}
+
+type WorkspacePanelTab = "all" | "files" | "images" | "code" | "sources";
+
+type WorkspacePanelAsset = {
+  storagePath: string;
+  originalName: string;
+  contentType: string;
+  sizeBytes: number;
+  previewUrl?: string;
+  ready: boolean;
+};
+
+type WorkspaceCodeSnippet = {
+  id: string;
+  messageId: number;
+  title: string;
+  language: string;
+  code: string;
+};
+
+type WorkspacePanelPreview =
+  | { kind: "asset"; asset: WorkspacePanelAsset; url: string; textContent?: string }
+  | { kind: "snippet"; snippet: WorkspaceCodeSnippet }
+  | { kind: "source"; source: WebSource };
+
+function extractWorkspaceCodeSnippets(chatMessages: ChatMessage[]): WorkspaceCodeSnippet[] {
+  const snippets: WorkspaceCodeSnippet[] = [];
+  for (const message of chatMessages) {
+    const fencePattern = /```([\w+#.-]*)[ \t]*\r?\n([\s\S]*?)```/g;
+    let match: RegExpExecArray | null;
+    let index = 0;
+    while ((match = fencePattern.exec(message.text)) !== null) {
+      const code = (match[2] || "").replace(/\n$/, "");
+      if (!code.trim()) continue;
+      const language = (match[1] || "text").trim().toLowerCase();
+      snippets.push({
+        id: `${message.id}-${index++}`,
+        messageId: message.id,
+        title: language === "text" ? "Code snippet" : `${language.toUpperCase()} code`,
+        language,
+        code,
+      });
+    }
+  }
+  return snippets;
+}
+
+function getWorkspaceAssetIconKind(name: string, contentType: string): AttachmentIconKind {
+  const lowerName = name.toLowerCase();
+  const lowerType = contentType.toLowerCase();
+  if (lowerType.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif|avif)$/i.test(lowerName)) return "image";
+  if (lowerType === "application/pdf" || lowerName.endsWith(".pdf")) return "pdf";
+  if (/\.(doc|docx|odt|rtf)$/i.test(lowerName) || lowerType.includes("word")) return "document";
+  if (/\.(xls|xlsx|csv|ods)$/i.test(lowerName) || lowerType.includes("sheet") || lowerType.includes("excel")) return "spreadsheet";
+  if (/\.(ppt|pptx|odp)$/i.test(lowerName) || lowerType.includes("presentation") || lowerType.includes("powerpoint")) return "presentation";
+  if (lowerType.startsWith("audio/") || /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(lowerName)) return "audio";
+  if (lowerType.startsWith("video/") || /\.(mp4|mov|avi|mkv|webm)$/i.test(lowerName)) return "video";
+  if (/\.(zip|rar|7z|tar|gz)$/i.test(lowerName)) return "archive";
+  if (/\.(js|jsx|ts|tsx|py|java|c|cpp|cs|html|css|json|xml|yml|yaml|sql|sh|md|txt)$/i.test(lowerName) || lowerType.startsWith("text/")) return "code";
+  return "file";
+}
+
+function formatWorkspaceFileSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "File";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 interface RecentChat {
@@ -1049,7 +1117,7 @@ function IconButton({
       data-scessaai-tooltip={alt}
       data-scessaai-tooltip-side={tooltipSide}
       onClick={onClick}
-      className="scessaai-liquid-icon scessaai-sidebar-hover-bubble group flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent transition-all duration-200"
+      className="scessaai-chat-header-action-icon scessaai-no-icon-bubble group flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent transition-colors duration-200"
     >
       <Image
         src={src}
@@ -1128,6 +1196,22 @@ function SidebarIconButton({
 
 export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: () => void }) {
   const router = useRouter();
+  const [settingsNavigationPending, setSettingsNavigationPending] = useState(false);
+
+  // Prefetch Settings before the user selects it, so a large Settings bundle
+  // does not make the click appear unresponsive on a slower connection.
+  useEffect(() => {
+    void router.prefetch("/settings/personalisation");
+    void router.prefetch("/settings/storage");
+  }, [router]);
+
+  useEffect(() => {
+    if (!settingsNavigationPending) return;
+    const timeoutId = window.setTimeout(() => {
+      setSettingsNavigationPending(false);
+    }, 15000);
+    return () => window.clearTimeout(timeoutId);
+  }, [settingsNavigationPending]);
 
   // Viewport-level tooltips are desktop-only. Touch/mobile layouts never show tooltips.
   useEffect(() => {
@@ -1329,6 +1413,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   }, []);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarLogoHovered, setSidebarLogoHovered] = useState(false);
   const mobileSidebarTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [activeView, setActiveView] = useState<"chat" | "images" | "plugins" | "library" | "projects">("chat");
   const activeViewRef = useRef<typeof activeView>("chat");
@@ -1417,6 +1502,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const chatHistorySheetRef = useRef<HTMLDivElement | null>(null);
   const [editingChatId, setEditingChatId] = useState<number | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [renameInputWidth, setRenameInputWidth] = useState<number | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const skipRenameBlurCommitRef = useRef(false);
   const activeChatForHeader = recentChats.find((chat) => chat.id === activeChatId) ?? null;
@@ -1453,6 +1539,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [workspacePanelOpen, setWorkspacePanelOpen] = useState(false);
+  const [workspacePanelTab, setWorkspacePanelTab] = useState<WorkspacePanelTab>("all");
+  const [workspacePanelAssets, setWorkspacePanelAssets] = useState<WorkspacePanelAsset[]>([]);
+  const [workspacePanelLoading, setWorkspacePanelLoading] = useState(false);
+  const [workspacePanelError, setWorkspacePanelError] = useState("");
+  const [workspacePanelPreview, setWorkspacePanelPreview] = useState<WorkspacePanelPreview | null>(null);
+  const [workspacePanelPreviewLoading, setWorkspacePanelPreviewLoading] = useState(false);
   const [activeAuth, setActiveAuth] = useState<Auth>(auth);
   const [activeAuthAppName, setActiveAuthAppName] = useState(DEFAULT_AUTH_APP_NAME);
   const [activeAuthInitialized, setActiveAuthInitialized] = useState(false);
@@ -1495,6 +1588,136 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   >(new Map());
   const generationAbortRef = useRef<AbortController | null>(null);
   const pendingSwitchUidRef = useRef<string | null>(null);
+
+  const workspaceCodeSnippets = useMemo(
+    () => extractWorkspaceCodeSnippets(messages),
+    [messages],
+  );
+  const workspaceSources = useMemo(() => {
+    const seen = new Set<string>();
+    return messages.flatMap((message) => message.sources ?? []).filter((source) => {
+      if (!source?.url || seen.has(source.url)) return false;
+      seen.add(source.url);
+      return true;
+    });
+  }, [messages]);
+  const workspaceFiles = useMemo(() => {
+    const byPath = new Map<string, WorkspacePanelAsset>();
+    workspacePanelAssets.forEach((asset) => byPath.set(asset.storagePath, asset));
+    selectedAttachments.forEach((attachment) => {
+      if (!attachment.storagePath) return;
+      byPath.set(attachment.storagePath, {
+        storagePath: attachment.storagePath,
+        originalName: attachment.file.name,
+        contentType: attachment.file.type || "application/octet-stream",
+        sizeBytes: attachment.file.size,
+        ...(attachment.previewUrl ? { previewUrl: attachment.previewUrl } : {}),
+        ready: attachment.ready,
+      });
+    });
+    return Array.from(byPath.values()).sort((a, b) => a.originalName.localeCompare(b.originalName));
+  }, [workspacePanelAssets, selectedAttachments]);
+  const workspacePanelTabContentEmpty =
+    (workspacePanelTab === "files" && !workspaceFiles.some((asset) => {
+      const kind = getWorkspaceAssetIconKind(asset.originalName, asset.contentType);
+      return kind !== "image" && kind !== "code";
+    })) ||
+    (workspacePanelTab === "images" && !workspaceFiles.some((asset) => getWorkspaceAssetIconKind(asset.originalName, asset.contentType) === "image")) ||
+    (workspacePanelTab === "code" && workspaceCodeSnippets.length === 0 && !workspaceFiles.some((asset) => getWorkspaceAssetIconKind(asset.originalName, asset.contentType) === "code")) ||
+    (workspacePanelTab === "sources" && workspaceSources.length === 0);
+
+  useEffect(() => {
+    if (!workspacePanelOpen) return;
+    if (!user) {
+      setWorkspacePanelAssets([]);
+      setWorkspacePanelPreview(null);
+      setWorkspacePanelError("");
+      setWorkspacePanelLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setWorkspacePanelAssets([]);
+    setWorkspacePanelLoading(true);
+    setWorkspacePanelError("");
+    void (async () => {
+      try {
+        const supabase = getSupabaseClient(user);
+        const { data, error } = await supabase
+          .from("chat_attachments")
+          .select("storage_path,original_name,content_type,size_bytes")
+          .eq("user_id", user.uid)
+          .limit(100);
+        if (error) throw error;
+        if (cancelled) return;
+        const rows = (data ?? []) as Array<{
+          storage_path?: string;
+          original_name?: string;
+          content_type?: string;
+          size_bytes?: number;
+        }>;
+        setWorkspacePanelAssets(rows.filter((row) => typeof row.storage_path === "string" && typeof row.original_name === "string").map((row) => ({
+          storagePath: row.storage_path as string,
+          originalName: row.original_name as string,
+          contentType: row.content_type || "application/octet-stream",
+          sizeBytes: Number(row.size_bytes) || 0,
+          ready: true,
+        })));
+      } catch (error) {
+        if (!cancelled) {
+          setWorkspacePanelError(error instanceof Error ? error.message : "Could not load your uploaded files.");
+        }
+      } finally {
+        if (!cancelled) setWorkspacePanelLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [workspacePanelOpen, user]);
+
+  useEffect(() => {
+    if (!workspacePanelOpen) return;
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setWorkspacePanelOpen(false);
+        setWorkspacePanelPreview(null);
+      }
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [workspacePanelOpen]);
+
+  const openWorkspaceAsset = async (asset: WorkspacePanelAsset) => {
+    if (!asset.ready) return;
+    setWorkspacePanelPreviewLoading(true);
+    try {
+      let url = asset.previewUrl || "";
+      if (!url) {
+        if (!user) throw new Error("Sign in to open this uploaded file.");
+        const supabase = getSupabaseClient(user);
+        const { data, error } = await supabase.storage
+          .from(CHAT_ATTACHMENTS_BUCKET)
+          .createSignedUrl(asset.storagePath, 3600);
+        if (error || !data?.signedUrl) throw error || new Error("Could not create a secure preview link.");
+        url = data.signedUrl;
+      }
+
+      let textContent: string | undefined;
+      const assetKind = getWorkspaceAssetIconKind(asset.originalName, asset.contentType);
+      if (assetKind === "code") {
+        try {
+          const response = await fetch(url);
+          if (response.ok) textContent = await response.text();
+        } catch {
+          // If text preview is blocked by storage CORS, the signed URL remains available to open externally.
+        }
+      }
+      setWorkspacePanelPreview({ kind: "asset", asset, url, ...(textContent !== undefined ? { textContent } : {}) });
+    } catch (error) {
+      setWorkspacePanelError(error instanceof Error ? error.message : "Could not open this file.");
+    } finally {
+      setWorkspacePanelPreviewLoading(false);
+    }
+  };
+
   const navigateToView = (view: "chat" | "images" | "plugins" | "library" | "projects") => {
     const targetPaths: Record<typeof view, string> = {
       chat: "/chat",
@@ -3289,12 +3512,14 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     }
     setEditingChatId(null);
     setRenameDraft("");
+    setRenameInputWidth(null);
   };
 
   const cancelRecentChatRename = () => {
     skipRenameBlurCommitRef.current = true;
     setEditingChatId(null);
     setRenameDraft("");
+    setRenameInputWidth(null);
   };
 
   const openChatSearchSheet = () => {
@@ -3925,6 +4150,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
 
+    setSettingsNavigationPending(true);
     setSidebarOpen(false);
     setProfileHelpOpen(false);
     setProfileMenuOpen(false);
@@ -3939,6 +4165,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     }
 
     router.push(`/settings/${sectionSlug || "personalisation"}`);
+  };
+
+  const prefetchSettingsInterface = () => {
+    void router.prefetch("/settings/personalisation");
+    // Warm the Settings client component as soon as the user points at the
+    // Settings entry, rather than starting its download after the click.
+    void import("@/components/settings-interface").catch(() => undefined);
   };
 
   const openSettings = () => openSettingsAt("Personalisation");
@@ -3991,14 +4224,14 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     <div
       key={chat.id}
       className={[
-        "scessaai-chat-history-row group relative flex h-10 w-full min-w-0 items-center rounded-[13px] border border-transparent transition-colors duration-150",
+        "scessaai-chat-history-row group relative flex h-10 min-h-10 w-full min-w-0 items-center overflow-hidden rounded-[12px] border border-transparent transition-colors duration-150",
         activeChatId === chat.id ? "is-active" : "",
       ].join(" ")}
     >
       <button
         type="button"
         onClick={() => void openRecentChat(chat)}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-l-[13px] pl-3 pr-1 text-left text-[13px]"
+        className="scessaai-chat-row-main flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-none pl-3 pr-1 text-left text-[13px]"
       >
         <span className="min-w-0 flex-1 truncate">{chat.title}</span>
         {chat.projectName ? <span className="max-w-[62px] shrink-0 truncate text-[10px] text-neutral-400">{chat.projectName}</span> : null}
@@ -4011,7 +4244,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         data-scessaai-tooltip-side="right"
         onClick={() => toggleRecentChatPin(chat.id)}
         className={[
-          "flex h-8 w-7 shrink-0 items-center justify-center rounded-[9px] bg-transparent transition-colors",
+          "scessaai-chat-row-icon-action flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center rounded-none border-0 bg-transparent shadow-none transition-colors",
           chat.pinned ? "text-neutral-800 dark:text-neutral-100" : "text-neutral-400",
         ].join(" ")}
       >
@@ -4038,7 +4271,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           });
           setChatMenuOpenId(chat.id);
         }}
-        className="mr-1 flex h-8 w-7 shrink-0 items-center justify-center rounded-[9px] bg-transparent text-neutral-400 transition-colors"
+        className="scessaai-chat-row-icon-action mr-1 flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center rounded-none border-0 bg-transparent text-neutral-400 shadow-none transition-colors"
       >
         <Image src="/icons/more.svg" alt="" aria-hidden="true" width={17} height={17} className="scessaai-sidebar-action-icon h-[17px] w-[17px]" unoptimized />
       </button>
@@ -4051,6 +4284,50 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       : input.trim()
         ? "send"
         : "waveform";
+
+  const renderWorkspacePanelPreview = (): ReactNode => {
+    const preview = workspacePanelPreview;
+    if (!preview) return null;
+
+    if (preview.kind === "snippet") {
+      return (
+        <pre className="h-full min-h-[180px] overflow-auto rounded-[16px] border p-3 text-[11px] leading-5" style={{ backgroundColor: appearance === "dark" ? "#111114" : "#f6f6f7", borderColor: appearance === "dark" ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.08)" }}>
+          <code>{preview.snippet.code}</code>
+        </pre>
+      );
+    }
+
+    if (preview.kind === "source") {
+      return (
+        <div className="space-y-3">
+          <p className="text-[13px] font-medium leading-5">{preview.source.title}</p>
+          <p className="break-all text-[11px] opacity-55">{preview.source.url}</p>
+          <a href={preview.source.url} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-full border px-4 text-[11px] font-medium" style={{ borderColor: appearance === "dark" ? "rgba(255,255,255,.18)" : "rgba(0,0,0,.12)" }}>Open source</a>
+        </div>
+      );
+    }
+
+    const assetKind = getWorkspaceAssetIconKind(preview.asset.originalName, preview.asset.contentType);
+    if (assetKind === "image") {
+      return <img src={preview.url} alt={preview.asset.originalName} className="mx-auto max-h-full max-w-full rounded-[14px] object-contain" />;
+    }
+    if (assetKind === "video") return <video src={preview.url} controls className="w-full rounded-[14px]" />;
+    if (assetKind === "audio") return <audio src={preview.url} controls className="w-full" />;
+    if (assetKind === "pdf") return <iframe title={preview.asset.originalName} src={preview.url} className="h-full min-h-[420px] w-full rounded-[12px] border-0" />;
+    if (preview.textContent !== undefined) {
+      return (
+        <pre className="h-full min-h-[180px] overflow-auto rounded-[16px] border p-3 text-[11px] leading-5" style={{ backgroundColor: appearance === "dark" ? "#111114" : "#f6f6f7", borderColor: appearance === "dark" ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.08)" }}>
+          <code>{preview.textContent}</code>
+        </pre>
+      );
+    }
+    return (
+      <div className="space-y-3">
+        <p className="text-[12px] leading-5 opacity-65">Preview is not available for this file type.</p>
+        <a href={preview.url} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-full border px-4 text-[11px] font-medium" style={{ borderColor: appearance === "dark" ? "rgba(255,255,255,.18)" : "rgba(0,0,0,.12)" }}>Open file</a>
+      </div>
+    );
+  };
 
   return (
     <main
@@ -4684,6 +4961,17 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         .scessaai-chat-history-row {
           background: transparent;
           border-radius: 13px;
+          overflow: hidden;
+          transition: background-color 150ms ease, border-color 150ms ease;
+        }
+        .scessaai-chat-history-row > button {
+          background: transparent !important;
+          box-shadow: none !important;
+        }
+        .scessaai-chat-history-row:hover > button,
+        .scessaai-chat-history-row.is-active > button {
+          background: transparent !important;
+          box-shadow: none !important;
         }
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row:hover,
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row.is-active {
@@ -4746,30 +5034,25 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           mix-blend-mode: normal !important;
         }
 
-        /* Keep the actual app logo visible until the logo button is hovered/focused. */
-        .scessaai-logo-sidebar-trigger .scessaai-app-logo {
-          opacity: 1 !important;
-          transition: opacity 180ms ease;
-        }
-        .scessaai-logo-sidebar-trigger .scessaai-logo-sidebar-reveal {
-          opacity: 0 !important;
-          transition: opacity 180ms ease;
-        }
-        .scessaai-logo-sidebar-trigger:hover .scessaai-app-logo,
-        .scessaai-logo-sidebar-trigger:focus-visible .scessaai-app-logo {
-          opacity: 0 !important;
-        }
-        .scessaai-logo-sidebar-trigger:hover .scessaai-logo-sidebar-reveal,
-        .scessaai-logo-sidebar-trigger:focus-visible .scessaai-logo-sidebar-reveal {
-          opacity: 1 !important;
-        }
-
         /* Sidebar glyphs stay crisp without overriding the logo's hover visibility. */
-        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-icon {
-          filter: brightness(0) saturate(100%);
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-icon,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-action-pill img {
+          filter: brightness(0) saturate(100%) !important;
         }
-        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-sidebar-icon {
-          filter: brightness(0) saturate(100%) invert(68%);
+        /* Keep every functional sidebar and chat-toolbar icon the same black
+           in Light theme, regardless of the source SVG/PNG's original tint. */
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-sidebar .scessaai-sidebar-icon,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-sidebar .scessaai-sidebar-action-icon,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-sidebar button > svg,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-sidebar button > span > svg,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-header-actions button > svg,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-header-actions button > img {
+          color: #202020 !important;
+          filter: brightness(0) saturate(100%) !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-sidebar-icon,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-action-pill img {
+          filter: brightness(0) saturate(100%) invert(68%) !important;
         }
         .scessaai-sidebar-icon {
           width: 18px !important;
@@ -4778,10 +5061,10 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           object-fit: contain;
         }
         .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-action-icon {
-          filter: brightness(0) saturate(100%);
+          filter: brightness(0) saturate(100%) !important;
         }
         .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-sidebar-action-icon {
-          filter: brightness(0) saturate(100%) invert(68%);
+          filter: brightness(0) saturate(100%) invert(68%) !important;
         }
         .scessaai-sidebar-action-icon {
           flex-shrink: 0;
@@ -5134,7 +5417,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           filter: none;
         }
 
-        /* Theme-aware chat popovers and the top-right Upgrade control. */
+        /* Theme-aware chat popovers and sidebar controls. */
         .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-popover {
           background-color: #222226 !important;
           border-color: #4a4a53 !important;
@@ -5253,12 +5536,14 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             width: 52px !important;
           }
           .scessaai-chat-sidebar .scessaai-logo-sidebar-trigger {
-            width: 44px !important;
-            height: 44px !important;
+            width: 40px !important;
+            min-width: 40px !important;
+            height: 40px !important;
+            min-height: 40px !important;
           }
           .scessaai-chat-sidebar .scessaai-app-logo {
-            width: 30px !important;
-            height: 30px !important;
+            width: 27px !important;
+            height: 27px !important;
           }
           .scessaai-chat-sidebar .scessaai-sidebar-expanded {
             position: fixed !important;
@@ -5940,26 +6225,26 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
 
         /* Apple-like liquid-glass icon bubbles and consistent option feedback. */
-        .scessaai-app-root button:has(> svg:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button),
-        .scessaai-app-root button:has(> img:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button),
-        .scessaai-app-root button.scessaai-liquid-icon:not(.scessaai-chat-composer button):not(.scessaai-image-composer button) {
+        .scessaai-app-root button:has(> svg:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-no-icon-bubble):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button),
+        .scessaai-app-root button:has(> img:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-no-icon-bubble):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button),
+        .scessaai-app-root button.scessaai-liquid-icon:not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button) {
           border-radius: 9999px !important;
-          border-color: rgba(128,128,128,.24) !important;
-          background: rgba(255,255,255,.40) !important;
-          box-shadow: inset 0 1px 0 rgba(255,255,255,.62), 0 4px 14px rgba(0,0,0,.055) !important;
+          border-color: rgba(128,128,128,.27) !important;
+          background: linear-gradient(145deg, rgba(245,246,248,.90), rgba(229,232,237,.68)) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.88), inset 0 -1px 0 rgba(255,255,255,.36), 0 4px 14px rgba(0,0,0,.065) !important;
           -webkit-backdrop-filter: blur(18px) saturate(180%) !important;
           backdrop-filter: blur(18px) saturate(180%) !important;
           transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease !important;
         }
-        .scessaai-app-root[data-scessaai-appearance="dark"] button:has(> svg:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button),
-        .scessaai-app-root[data-scessaai-appearance="dark"] button:has(> img:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button),
-        .scessaai-app-root[data-scessaai-appearance="dark"] button.scessaai-liquid-icon:not(.scessaai-chat-composer button):not(.scessaai-image-composer button) {
+        .scessaai-app-root[data-scessaai-appearance="dark"] button:has(> svg:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-no-icon-bubble):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button),
+        .scessaai-app-root[data-scessaai-appearance="dark"] button:has(> img:only-child):not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-no-icon-bubble):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button),
+        .scessaai-app-root[data-scessaai-appearance="dark"] button.scessaai-liquid-icon:not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button) {
           border-color: rgba(255,255,255,.14) !important;
           background: rgba(255,255,255,.085) !important;
           box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 5px 18px rgba(0,0,0,.22) !important;
         }
         @media (hover: hover) and (pointer: fine) {
-          .scessaai-app-root button:not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not([class*="danger"]):not([class*="delete"]):not(:disabled):hover,
+          .scessaai-app-root button:not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button):not(.scessaai-no-icon-bubble):not([class*="danger"]):not([class*="delete"]):not(:disabled):hover,
           .scessaai-app-root [role="menuitem"]:not(:disabled):hover,
           .scessaai-app-root [role="option"]:not(:disabled):hover {
             background-color: rgba(128,128,128,.13) !important;
@@ -5967,7 +6252,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             box-shadow: inset 0 1px 0 rgba(255,255,255,.16) !important;
           }
         }
-        .scessaai-app-root button:not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not([class*="danger"]):not([class*="delete"]):not(:disabled):active,
+        .scessaai-app-root button:not(.scessaai-chat-composer button):not(.scessaai-image-composer button):not(.scessaai-chat-row-icon-action):not(.scessaai-message-action-button):not(.scessaai-no-icon-bubble):not([class*="danger"]):not([class*="delete"]):not(:disabled):active,
         .scessaai-app-root [role="menuitem"]:not(:disabled):active,
         .scessaai-app-root [role="option"]:not(:disabled):active {
           background-color: rgba(128,128,128,.18) !important;
@@ -6077,7 +6362,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             "scessaai-chat-sidebar",
             sidebarOpen ? "w-[318px] max-[640px]:w-[52px]" : "w-[72px] max-[640px]:w-[52px]",
           ].join(" ")}
-          style={{ backgroundColor: appearance === "dark" ? "#151518" : sidebarOpen ? "#ffffff" : "transparent" }}
+          style={{ backgroundColor: appearance === "dark" ? "#151518" : "#ffffff" }}
         >
           {/* COLLAPSED RAIL — app logo changes to the sidebar icon on hover */}
           <div
@@ -6093,26 +6378,38 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             <button
               type="button"
               aria-label="Open sidebar"
+              onMouseEnter={() => setSidebarLogoHovered(true)}
+              onMouseLeave={() => setSidebarLogoHovered(false)}
+              onFocus={() => setSidebarLogoHovered(true)}
+              onBlur={() => setSidebarLogoHovered(false)}
               onClick={() => {
+                setSidebarLogoHovered(false);
                 setProfileMenuOpen(false);
                 setSidebarOpen(true);
               }}
-              className="scessaai-liquid-icon scessaai-sidebar-hover-bubble scessaai-logo-sidebar-trigger group relative flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent transition-all duration-200"
+              className="scessaai-logo-sidebar-trigger scessaai-liquid-icon scessaai-sidebar-hover-bubble group relative flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-all duration-200"
             >
-              <Image
-                src={appearance === "dark" ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"}
-                alt="Scessa"
-                width={34}
-                height={34}
-                className="scessaai-app-logo pointer-events-none absolute h-[34px] w-[34px] object-contain transition-all duration-200 ease-out"
-              />
-              <Image
-                src="/icons/sidebar.svg"
-                alt=""
-                width={18}
-                height={18}
-                className="scessaai-sidebar-icon scessaai-logo-sidebar-reveal pointer-events-none absolute h-[18px] w-[18px] object-contain opacity-0 transition-opacity duration-200 ease-out"
-              />
+              {sidebarLogoHovered ? (
+                <Image
+                  src="/icons/sidebar.svg"
+                  alt=""
+                  width={20}
+                  height={20}
+                  unoptimized
+                  draggable={false}
+                  className="scessaai-sidebar-icon pointer-events-none h-5 w-5 object-contain"
+                />
+              ) : (
+                <Image
+                  src={appearance === "dark" ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"}
+                  alt="Scessa"
+                  width={28}
+                  height={28}
+                  unoptimized
+                  draggable={false}
+                  className="scessaai-app-logo pointer-events-none h-7 w-7 object-contain"
+                />
+              )}
             </button>
 
             <div className="mt-7 flex flex-col items-center gap-3">
@@ -6147,7 +6444,16 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             aria-hidden={!sidebarOpen}
           >
             <div className="flex shrink-0 items-center justify-between px-5 pb-3 pt-5">
-              <div className="flex min-w-0 items-center">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Image
+                  src={appearance === "dark" ? "/icons/scessa-logo-white.svg" : "/icons/scessa-logo-black.svg"}
+                  alt="Scessa"
+                  width={30}
+                  height={30}
+                  unoptimized
+                  draggable={false}
+                  className="h-[30px] w-[30px] shrink-0 object-contain"
+                />
                 <span
                   className="truncate text-[22px] font-bold leading-none tracking-[-0.035em] text-current [font-synthesis:none]"
                   style={{ WebkitFontSmoothing: "antialiased", MozOsxFontSmoothing: "grayscale", textRendering: "geometricPrecision" }}
@@ -6316,7 +6622,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           </div>
 
           {/* PROFILE MENU — anchored to the bottom of the sidebar and opens upward. */}
-          <div ref={profileMenuRef} className="scessaai-profile-anchor absolute bottom-4 left-4 z-[160] flex items-center gap-2">
+          <div ref={profileMenuRef} className="scessaai-profile-anchor absolute bottom-4 left-4 right-4 z-[160] flex w-auto items-center gap-2">
             <button
               type="button"
               aria-label={user ? "Open profile menu" : "Log in"}
@@ -6355,15 +6661,14 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 </svg>
               )}
             </button>
-            <button
-              type="button"
-              className="scessaai-sidebar-upgrade-pill inline-flex h-10 shrink-0 items-center justify-center rounded-full border px-4 text-[12px] font-semibold transition-colors"
-              style={appearance === "dark"
-                ? { backgroundColor: "#202023", borderColor: "rgba(255,255,255,0.14)", color: "#f4f4f5" }
-                : { backgroundColor: "#ffffff", borderColor: "rgba(0,0,0,0.09)", color: "#171717" }}
-            >
-              Upgrade plan
-            </button>
+            {sidebarOpen ? (
+              <button
+                type="button"
+                className="scessaai-liquid-pill scessaai-sidebar-upgrade-pill inline-flex h-10 w-full min-w-0 flex-1 items-center justify-center rounded-full border px-4 text-[12px] font-semibold transition-all duration-200"
+              >
+                Upgrade plan
+              </button>
+            ) : null}
 
             {profileMenuOpen && user && (
               <div
@@ -6488,8 +6793,14 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                   type="button"
                   role="menuitem"
                   onClick={openSettings}
-                  onMouseEnter={() => setProfileHelpOpen(false)}
-                  onFocus={() => setProfileHelpOpen(false)}
+                  onMouseEnter={() => {
+                    setProfileHelpOpen(false);
+                    prefetchSettingsInterface();
+                  }}
+                  onFocus={() => {
+                    setProfileHelpOpen(false);
+                    prefetchSettingsInterface();
+                  }}
                   className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-left text-[13px] transition-all duration-180"
                 >
                   <Image
@@ -6680,7 +6991,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                     setProfileMenuOpen(false);
                     setSidebarOpen(true);
                   }}
-                  className="scessaai-liquid-icon scessaai-mobile-sidebar-trigger h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full border border-neutral-200 bg-transparent text-current dark:border-neutral-700"
+                  className="scessaai-liquid-icon scessaai-mobile-sidebar-trigger h-10 w-10 min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-neutral-200 bg-transparent text-current dark:border-neutral-700"
                 >
                   <Image src="/icons/sidebar.svg" alt="" width={20} height={20} className="h-5 w-5" unoptimized />
                 </button>
@@ -6703,13 +7014,32 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                         cancelRecentChatRename();
                       }
                     }}
-                    className="scessaai-chat-title-input h-[36px] w-[min(52vw,360px)] min-w-[120px] rounded-[7px] border border-neutral-300 bg-white px-3 text-[15px] font-semibold text-neutral-900 outline-none focus:border-neutral-500"
+                    style={{ width: renameInputWidth ? `${renameInputWidth}px` : "min(52vw, 360px)" }}
+                    className="scessaai-chat-title-input h-10 min-w-[120px] rounded-full border border-neutral-300 bg-white px-4 text-[14px] font-semibold text-neutral-900 outline-none transition-[width,border-color,box-shadow] duration-200 ease-out focus:border-neutral-500"
                   />
                 ) : (
                   <span
-                    className="scessaai-chat-title-pill inline-flex min-w-0 max-w-[min(42vw,420px)] items-center truncate rounded-full border border-transparent px-3 py-1.5 text-[14px] font-semibold leading-5 tracking-[-0.01em] outline-none transition-colors"
-                    onDoubleClick={() => {
-                      if (activeChatForHeader) renameRecentChat(activeChatForHeader);
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Chat title: ${activeChatForHeader.title}. Double-click to rename.`}
+                    className="scessaai-chat-title-pill inline-flex h-10 min-h-10 min-w-0 max-w-[min(42vw,420px)] cursor-pointer select-none items-center truncate rounded-full border border-transparent px-4 text-[14px] font-semibold leading-5 tracking-[-0.01em] outline-none transition-[width,background-color,border-color,box-shadow] duration-200"
+                    onDoubleClick={(event) => {
+                      if (!activeChatForHeader) return;
+                      const currentWidth = event.currentTarget.getBoundingClientRect().width;
+                      setRenameInputWidth(currentWidth);
+                      renameRecentChat(activeChatForHeader);
+                      window.requestAnimationFrame(() => {
+                        window.requestAnimationFrame(() => {
+                          setRenameInputWidth(Math.min(Math.max(280, currentWidth + 80), Math.min(window.innerWidth * 0.52, 360)));
+                        });
+                      });
+                    }}
+                    onKeyDown={(event) => {
+                      if ((event.key === "Enter" || event.key === " ") && activeChatForHeader) {
+                        event.preventDefault();
+                        renameRecentChat(activeChatForHeader);
+                        setRenameInputWidth(Math.min(window.innerWidth * 0.52, 360));
+                      }
                     }}
                   >
                     {activeChatForHeader.title}
@@ -6718,7 +7048,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 ) : null}
               </div>
 
-              <div data-renaming={activeChatForHeader && editingChatId === activeChatForHeader.id ? "true" : "false"} className="scessaai-chat-header-actions scessaai-chat-action-pill pointer-events-auto flex shrink-0 items-center gap-2 rounded-full border px-2 py-1 max-[640px]:gap-1">
+              <div data-renaming={activeChatForHeader && editingChatId === activeChatForHeader.id ? "true" : "false"} data-message-open={messageMenuOpen ? "true" : "false"} className="scessaai-chat-header-actions scessaai-chat-action-pill pointer-events-auto flex shrink-0 items-center gap-2 rounded-full border px-2 py-1 max-[640px]:gap-1">
                 <div ref={messageMenuRef} className="relative">
                   <IconButton
                     src="/icons/message.svg"
@@ -6760,7 +7090,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                             alt=""
                             width={22}
                             height={22}
-                            className="h-[22px] w-[22px]"
+                            className="scessaai-sidebar-icon h-[22px] w-[22px]"
                           />
                           <span>{item.label}</span>
                         </button>
@@ -6769,6 +7099,25 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                   )}
                 </div>
 
+                <button
+                  type="button"
+                  aria-label={workspacePanelOpen ? "Close workspace panel" : "Open workspace panel"}
+                  aria-expanded={workspacePanelOpen}
+                  aria-controls="scessaai-workspace-panel"
+                  data-scessaai-tooltip={workspacePanelOpen ? "Close workspace panel" : "Open workspace panel"}
+                  data-scessaai-tooltip-side="left"
+                  onClick={() => {
+                    setMessageMenuOpen(false);
+                    setPlusMenuOpen(false);
+                    setModelMenuOpen(false);
+                    setProfileMenuOpen(false);
+                    setWorkspacePanelOpen((open) => !open);
+                    setWorkspacePanelPreview(null);
+                  }}
+                  className="scessaai-chat-new-action scessaai-chat-panel-toggle scessaai-no-icon-bubble hidden h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent transition-colors md:inline-flex"
+                >
+                  <Image src="/icons/toggle.svg" alt="" width={19} height={19} className="scessaai-sidebar-icon h-[19px] w-[19px]" unoptimized />
+                </button>
                 <button
                   type="button"
                   aria-label="New chat"
@@ -6781,9 +7130,9 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                     setProfileMenuOpen(false);
                     handleNewChat();
                   }}
-                  className="scessaai-liquid-icon scessaai-chat-new-action flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent transition-colors"
+                  className="scessaai-chat-new-action scessaai-no-icon-bubble inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent bg-transparent transition-colors md:hidden"
                 >
-                  <Image src="/icons/new-chat.svg" alt="" width={19} height={19} className="h-[19px] w-[19px]" unoptimized />
+                  <Image src="/icons/new-chat.svg" alt="" width={19} height={19} className="scessaai-sidebar-icon h-[19px] w-[19px]" unoptimized />
                 </button>
 
                 {authReady && !user && (
@@ -7264,7 +7613,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                               alt=""
                               width={22}
                               height={22}
-                              className="h-[22px] w-[22px]"
+                              className="scessaai-sidebar-icon h-[22px] w-[22px]"
                             />
                           </button>
 
@@ -7546,6 +7895,194 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             </div>
             </div>
           )}
+
+          {workspacePanelOpen && activeView === "chat" ? (
+            <aside
+              id="scessaai-workspace-panel"
+              role="complementary"
+              aria-label="Workspace panel"
+              className="scessaai-workspace-panel absolute right-3 top-[68px] z-[85] hidden h-[calc(100%_-_80px)] w-[min(390px,calc(100%_-_24px))] min-w-0 flex-col overflow-hidden rounded-[24px] border shadow-[0_18px_64px_rgba(0,0,0,.20)] md:flex"
+              style={{
+                backgroundColor: appearance === "dark" ? "rgba(28,28,32,.96)" : "rgba(255,255,255,.96)",
+                borderColor: appearance === "dark" ? "rgba(255,255,255,.13)" : "rgba(0,0,0,.09)",
+                color: appearance === "dark" ? "#f4f4f5" : "#171717",
+                backdropFilter: "blur(24px) saturate(170%)",
+                WebkitBackdropFilter: "blur(24px) saturate(170%)",
+              }}
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-4" style={{ borderColor: appearance === "dark" ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.07)" }}>
+                <div className="min-w-0">
+                  <h2 className="truncate text-[15px] font-semibold tracking-[-0.02em]">Workspace</h2>
+                  <p className="mt-0.5 truncate text-[11px] opacity-55">Files, images, code and sources</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close workspace panel"
+                  onClick={() => { setWorkspacePanelOpen(false); setWorkspacePanelPreview(null); }}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.09]"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[17px] w-[17px]" fill="none"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+                </button>
+              </div>
+
+              {!workspacePanelPreview ? (
+                <>
+                  <div role="tablist" aria-label="Workspace content" className="flex shrink-0 gap-1 overflow-x-auto border-b px-3 py-2" style={{ borderColor: appearance === "dark" ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.07)" }}>
+                    {([
+                      ["all", "All"],
+                      ["files", "Files"],
+                      ["images", "Images"],
+                      ["code", "Code"],
+                      ["sources", "Sources"],
+                    ] as const).map(([tab, label]) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={workspacePanelTab === tab}
+                        onClick={() => setWorkspacePanelTab(tab)}
+                        className="shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors"
+                        style={{
+                          backgroundColor: workspacePanelTab === tab
+                            ? appearance === "dark" ? "rgba(255,255,255,.13)" : "rgba(0,0,0,.075)"
+                            : "transparent",
+                          color: "inherit",
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" style={{ scrollbarWidth: "thin" }}>
+                    {workspacePanelLoading ? (
+                      <div className="flex items-center gap-2 px-2 py-4 text-[12px] opacity-60">
+                        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" />
+                        Loading your files...
+                      </div>
+                    ) : null}
+                    {workspacePanelError ? <p role="status" className="px-2 py-2 text-[11px] text-red-500">{workspacePanelError}</p> : null}
+
+                    {(workspacePanelTab === "all" || workspacePanelTab === "files" || workspacePanelTab === "images" || workspacePanelTab === "code") && (
+                      <div className="space-y-1">
+                        {workspaceFiles
+                          .filter((asset) => {
+                            const kind = getWorkspaceAssetIconKind(asset.originalName, asset.contentType);
+                            if (workspacePanelTab === "images") return kind === "image";
+                            if (workspacePanelTab === "files") return kind !== "image" && kind !== "code";
+                            if (workspacePanelTab === "code") return kind === "code";
+                            return true;
+                          })
+                          .map((asset) => {
+                            const kind = getWorkspaceAssetIconKind(asset.originalName, asset.contentType);
+                            return (
+                              <button
+                                key={asset.storagePath}
+                                type="button"
+                                disabled={!asset.ready}
+                                onClick={() => void openWorkspaceAsset(asset)}
+                                className="flex w-full min-w-0 items-center gap-3 rounded-[14px] border border-transparent px-3 py-2.5 text-left transition-colors hover:bg-black/[0.045] disabled:cursor-wait disabled:opacity-50 dark:hover:bg-white/[0.07]"
+                              >
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]" style={{ backgroundColor: appearance === "dark" ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.045)" }}>
+                                  <AttachmentTypeIcon kind={kind} />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-[12px] font-medium">{asset.originalName}</span>
+                                  <span className="mt-0.5 block text-[10px] opacity-50">{asset.ready ? formatWorkspaceFileSize(asset.sizeBytes) : "Uploading"}</span>
+                                </span>
+                                <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0 opacity-45" fill="none"><path d="m9 5 7 7-7 7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
+
+                    {(workspacePanelTab === "all" || workspacePanelTab === "code") && workspaceCodeSnippets.length > 0 ? (
+                      <section className="mt-4">
+                        <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-[.09em] opacity-45">Code snippets</p>
+                        <div className="space-y-1">
+                          {workspaceCodeSnippets.map((snippet) => (
+                            <button
+                              key={snippet.id}
+                              type="button"
+                              onClick={() => setWorkspacePanelPreview({ kind: "snippet", snippet })}
+                              className="flex w-full min-w-0 items-center gap-3 rounded-[14px] px-3 py-2.5 text-left transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.07]"
+                            >
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]" style={{ backgroundColor: appearance === "dark" ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.045)" }}>
+                                <AttachmentTypeIcon kind="code" />
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[12px] font-medium">{snippet.title}</span>
+                                <span className="mt-0.5 block truncate text-[10px] opacity-50">{snippet.code.split("\n").length} lines · Chat response</span>
+                              </span>
+                              <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0 opacity-45" fill="none"><path d="m9 5 7 7-7 7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    ) : null}
+
+                    {(workspacePanelTab === "all" || workspacePanelTab === "sources") && workspaceSources.length > 0 ? (
+                      <section className="mt-4">
+                        <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-[.09em] opacity-45">Sources</p>
+                        <div className="space-y-1">
+                          {workspaceSources.map((source) => (
+                            <button
+                              key={source.url}
+                              type="button"
+                              onClick={() => setWorkspacePanelPreview({ kind: "source", source })}
+                              className="flex w-full min-w-0 items-center gap-3 rounded-[14px] px-3 py-2.5 text-left transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.07]"
+                            >
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]" style={{ backgroundColor: appearance === "dark" ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.045)" }}>
+                                <svg viewBox="0 0 24 24" aria-hidden="true" className="h-[17px] w-[17px]" fill="none"><path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.3 1.3M14 10.5a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.3-1.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[12px] font-medium">{source.title || source.domain}</span>
+                                <span className="mt-0.5 block truncate text-[10px] opacity-50">{source.domain}</span>
+                              </span>
+                              <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0 opacity-45" fill="none"><path d="m9 5 7 7-7 7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    ) : null}
+
+                    {!workspacePanelLoading && workspacePanelTabContentEmpty ? (
+                      <div className="flex min-h-[150px] flex-col items-center justify-center px-5 text-center">
+                        <p className="text-[12px] font-medium">No {workspacePanelTab === "sources" ? "sources" : workspacePanelTab} yet</p>
+                        <p className="mt-1 text-[11px] leading-5 opacity-50">Items of this type will appear here when they are added to your workspace.</p>
+                      </div>
+                    ) : null}
+
+                    {!workspacePanelLoading && workspacePanelTab === "all" && workspaceFiles.length === 0 && workspaceCodeSnippets.length === 0 && workspaceSources.length === 0 ? (
+                      <div className="flex h-full min-h-[180px] flex-col items-center justify-center px-5 text-center">
+                        <span className="flex h-12 w-12 items-center justify-center rounded-[16px]" style={{ backgroundColor: appearance === "dark" ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.045)" }}>
+                          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-6 w-6 opacity-55" fill="none"><path d="M5 4.5h9l5 5V20H5zM14 4.5V10h5M8 14h8M8 17h5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                        </span>
+                        <p className="mt-3 text-[12px] font-medium">Nothing here yet</p>
+                        <p className="mt-1 text-[11px] leading-5 opacity-50">Files, images, code snippets and web sources from your chats will appear here.</p>
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2.5" style={{ borderColor: appearance === "dark" ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.07)" }}>
+                    <button type="button" onClick={() => setWorkspacePanelPreview(null)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-black/[0.06] dark:hover:bg-white/[0.09]" aria-label="Back to workspace list">
+                      <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4" fill="none"><path d="m15 5-7 7 7 7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    </button>
+                    <span className="min-w-0 flex-1 truncate text-[12px] font-medium">
+                      {workspacePanelPreview.kind === "asset" ? workspacePanelPreview.asset.originalName : workspacePanelPreview.kind === "snippet" ? workspacePanelPreview.snippet.title : workspacePanelPreview.source.title || workspacePanelPreview.source.domain}
+                    </span>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-auto p-3" style={{ scrollbarWidth: "thin" }}>
+                    {workspacePanelPreviewLoading ? <p className="py-4 text-[12px] opacity-55">Opening preview...</p> : null}
+                    {renderWorkspacePanelPreview()}
+                  </div>
+                </div>
+              )}
+            </aside>
+          ) : null}
         </section>
 
 
@@ -7959,7 +8496,453 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             height: auto !important;
           }
         }
+
+        /* One shared liquid-glass pill for Message + New Chat; no individual icon bubbles. */
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-no-icon-bubble,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-header-action-icon,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action {
+          border: 1px solid transparent !important;
+          border-radius: 9999px !important;
+          background: transparent !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+        }
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-no-icon-bubble:hover,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-no-icon-bubble:active,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action:hover,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action:active {
+          background: rgba(128,128,128,.13) !important;
+          box-shadow: none !important;
+        }
+        /* Message + New Chat are two actions inside ONE continuous liquid-glass
+           control. Never draw separate grey/glass circles behind either icon. */
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-header-action-icon,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action {
+          width: 36px !important;
+          height: 36px !important;
+          flex: 0 0 36px !important;
+          border: 1px solid transparent !important;
+          border-radius: 9999px !important;
+          background: transparent !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+          transition: opacity 160ms ease, transform 160ms ease !important;
+        }
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-header-action-icon:hover,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-header-action-icon:focus,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-header-action-icon:focus-visible,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-header-action-icon:active,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action:hover,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action:focus,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action:focus-visible,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action:active {
+          background: transparent !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+          opacity: .78 !important;
+        }
+        /* Interaction feedback belongs to the entire glass pill, not each icon. */
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-header-action-icon:hover),
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-header-action-icon:focus-visible),
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-new-action:hover),
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-new-action:focus-visible) {
+          filter: brightness(.985) saturate(1.04);
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.24), 0 8px 24px rgba(0,0,0,.10) !important;
+        }
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-header-action-icon:active),
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-new-action:active),
+        .scessaai-app-root .scessaai-chat-action-pill[data-message-open="true"] {
+          filter: brightness(.97) saturate(1.06);
+        }
+        /* Pin, More, Copy, Like and Dislike stay as bare icons, not glass/grey bubbles. */
+        .scessaai-app-root .scessaai-chat-row-icon-action,
+        .scessaai-app-root .scessaai-chat-row-icon-action:hover,
+        .scessaai-app-root .scessaai-chat-row-icon-action:focus-visible,
+        .scessaai-app-root .scessaai-chat-row-icon-action:active,
+        .scessaai-app-root .scessaai-message-action-button,
+        .scessaai-app-root .scessaai-message-action-button:hover,
+        .scessaai-app-root .scessaai-message-action-button:focus-visible,
+        .scessaai-app-root .scessaai-message-action-button:active,
+        .scessaai-app-root .scessaai-message-action-button.is-active {
+          background: transparent !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+        }
+        .scessaai-app-root .scessaai-chat-row-icon-action:hover,
+        .scessaai-app-root .scessaai-chat-row-icon-action:focus-visible,
+        .scessaai-app-root .scessaai-chat-row-icon-action:active {
+          opacity: .72 !important;
+        }
+        .scessaai-app-root .scessaai-chat-history-row > button,
+        .scessaai-app-root .scessaai-chat-history-row > button:hover,
+        .scessaai-app-root .scessaai-chat-history-row > button:focus-visible,
+        .scessaai-app-root .scessaai-chat-history-row > button:active {
+          background: transparent !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+        }
+        /* A chat row is one uninterrupted pill from title through Pin and More.
+           None of the three child controls paints its own hover/active bubble. */
+        .scessaai-app-root .scessaai-chat-history-row {
+          width: 100% !important;
+          height: 40px !important;
+          min-height: 40px !important;
+          border-radius: 12px !important;
+          overflow: hidden !important;
+          background: transparent !important;
+          cursor: pointer !important;
+        }
+        .scessaai-app-root .scessaai-chat-history-row:hover,
+        .scessaai-app-root .scessaai-chat-history-row:focus-within,
+        .scessaai-app-root .scessaai-chat-history-row:active,
+        .scessaai-app-root .scessaai-chat-history-row.is-active {
+          background: #eeeeef !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row:focus-within,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row:active,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row.is-active {
+          background: rgba(255,255,255,.085) !important;
+          border-color: transparent !important;
+        }
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-main,
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-main:hover,
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-main:focus-visible,
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-main:active,
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-icon-action,
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-icon-action:hover,
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-icon-action:focus-visible,
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-icon-action:active {
+          background: transparent !important;
+          border: 0 !important;
+          border-radius: 0 !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+        }
+        .scessaai-app-root .scessaai-chat-history-row > .scessaai-chat-row-icon-action {
+          position: relative !important;
+          z-index: 1 !important;
+          cursor: pointer !important;
+        }
+        .scessaai-app-root .scessaai-message-action-button:hover,
+        .scessaai-app-root .scessaai-message-action-button:focus-visible,
+        .scessaai-app-root .scessaai-message-action-button:active {
+          opacity: 1 !important;
+          outline: none !important;
+        }
+
+        /* Sidebar footer: avatar remains fixed-size; Upgrade fills the remaining
+           width exactly to the sidebar's inner right edge on desktop and mobile. */
+        .scessaai-app-root .scessaai-profile-anchor {
+          left: 16px !important;
+          right: 16px !important;
+          width: auto !important;
+          align-items: center !important;
+          gap: 9px !important;
+        }
+        .scessaai-app-root .scessaai-sidebar-upgrade-pill {
+          display: inline-flex !important;
+          flex: 1 1 0% !important;
+          width: 100% !important;
+          min-width: 0 !important;
+          max-width: 100% !important;
+          height: 40px !important;
+          box-sizing: border-box !important;
+          padding-left: 12px !important;
+          padding-right: 12px !important;
+          white-space: nowrap !important;
+        }
+        @media (max-width: 767px) {
+          .scessaai-app-root .scessaai-profile-anchor {
+            left: 14px !important;
+            right: 14px !important;
+            width: auto !important;
+            gap: 8px !important;
+          }
+          .scessaai-app-root .scessaai-sidebar-upgrade-pill {
+            flex: 1 1 0% !important;
+            width: 100% !important;
+            min-width: 0 !important;
+            padding-left: 10px !important;
+            padding-right: 10px !important;
+          }
+        }
+
+        /* Apple-style liquid glass is enabled in Light as well as Dark mode
+           for the sidebar Upgrade pill and the combined Message/New Chat pill. */
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-liquid-pill,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-action-pill {
+          color: #171717 !important;
+          border: 1px solid rgba(255,255,255,.86) !important;
+          background: linear-gradient(145deg, rgba(245,246,248,.94), rgba(232,234,238,.82) 52%, rgba(216,220,227,.70)) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.96), inset 0 -1px 0 rgba(255,255,255,.42), 0 7px 22px rgba(25,35,50,.10) !important;
+          -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(1.04) !important;
+          backdrop-filter: blur(22px) saturate(190%) brightness(1.04) !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-liquid-pill,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-action-pill {
+          color: #f4f4f5 !important;
+          border: 1px solid rgba(255,255,255,.17) !important;
+          background: linear-gradient(145deg, rgba(70,70,78,.78), rgba(34,34,40,.78) 54%, rgba(22,22,27,.72)) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.19), inset 0 -1px 0 rgba(255,255,255,.045), 0 8px 24px rgba(0,0,0,.28) !important;
+          -webkit-backdrop-filter: blur(24px) saturate(175%) !important;
+          backdrop-filter: blur(24px) saturate(175%) !important;
+        }
+        .scessaai-app-root .scessaai-liquid-pill:active,
+        .scessaai-app-root .scessaai-chat-action-pill:active {
+          transform: translateY(1px) scale(.99);
+        }
+
+        /* One full-width grey hover/active surface for each navigation option
+           and each chat row, including the row's separate Pin and More controls. */
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-expanded .scessaai-sidebar-hover-bubble:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-expanded .scessaai-sidebar-hover-bubble:focus-visible,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-sidebar-expanded .scessaai-sidebar-hover-bubble:active,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row:hover,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row:focus-within,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row:active,
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-history-row.is-active {
+          background: #eeeeef !important;
+          border-color: #e3e3e5 !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-sidebar-expanded .scessaai-sidebar-hover-bubble:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-sidebar-expanded .scessaai-sidebar-hover-bubble:focus-visible,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-sidebar-expanded .scessaai-sidebar-hover-bubble:active,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row:hover,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row:focus-within,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row:active,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-history-row.is-active {
+          background: rgba(255,255,255,.085) !important;
+          border-color: rgba(255,255,255,.12) !important;
+        }
+
+        /* The combined Message + desktop Workspace toggle pill is liquid glass
+           at rest. Hover only changes its response; it does not create the glass. */
+        .scessaai-app-root .scessaai-chat-action-pill {
+          position: relative !important;
+          isolation: isolate !important;
+          overflow: visible !important;
+          border-radius: 9999px !important;
+          transition: filter 180ms ease, box-shadow 180ms ease, transform 180ms ease !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-chat-action-pill {
+          background: linear-gradient(145deg, rgba(245,246,248,.94) 0%, rgba(232,234,238,.84) 43%, rgba(216,220,227,.72) 100%) !important;
+          border: 1px solid rgba(255,255,255,.96) !important;
+          box-shadow: inset 0 1.2px 0 rgba(255,255,255,.99), inset 0 -1px 0 rgba(255,255,255,.58), 0 8px 24px rgba(36,48,68,.13), 0 1px 3px rgba(25,35,50,.08) !important;
+          -webkit-backdrop-filter: blur(26px) saturate(205%) brightness(1.06) !important;
+          backdrop-filter: blur(26px) saturate(205%) brightness(1.06) !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-action-pill {
+          background: linear-gradient(145deg, rgba(77,78,87,.88) 0%, rgba(46,47,55,.83) 48%, rgba(26,27,33,.88) 100%) !important;
+          border: 1px solid rgba(255,255,255,.22) !important;
+          box-shadow: inset 0 1.2px 0 rgba(255,255,255,.24), inset 0 -1px 0 rgba(255,255,255,.065), 0 9px 26px rgba(0,0,0,.34), 0 1px 3px rgba(0,0,0,.18) !important;
+          -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+          backdrop-filter: blur(28px) saturate(190%) !important;
+        }
+        .scessaai-app-root .scessaai-chat-action-pill::before {
+          content: "";
+          position: absolute;
+          inset: 1px;
+          z-index: 0;
+          border-radius: inherit;
+          pointer-events: none;
+          background: linear-gradient(165deg, rgba(255,255,255,.48), rgba(255,255,255,.12) 34%, transparent 70%);
+          opacity: .78;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-action-pill::before {
+          background: linear-gradient(165deg, rgba(255,255,255,.25), rgba(255,255,255,.075) 34%, transparent 72%);
+          opacity: .82;
+        }
+        .scessaai-app-root .scessaai-chat-action-pill > * {
+          position: relative;
+          z-index: 1;
+        }
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-header-action-icon,
+        .scessaai-app-root .scessaai-chat-action-pill .scessaai-chat-new-action {
+          background: transparent !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+        }
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-header-action-icon:hover),
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-panel-toggle:hover),
+        .scessaai-app-root .scessaai-chat-action-pill:has(.scessaai-chat-new-action:hover) {
+          filter: brightness(1.015) saturate(1.06);
+        }
+        .scessaai-app-root .scessaai-workspace-panel {
+          animation: scessaai-workspace-panel-enter 190ms cubic-bezier(.2,.75,.25,1) both;
+        }
+        @keyframes scessaai-workspace-panel-enter {
+          from { opacity: 0; transform: translateX(14px) scale(.99); }
+          to { opacity: 1; transform: translateX(0) scale(1); }
+        }
+
+        /* The collapsed top-left logo is the same 40px liquid-glass button as
+           the other rail actions. Hover swaps only its artwork to sidebar.svg. */
+        .scessaai-app-root .scessaai-logo-sidebar-trigger {
+          position: relative !important;
+          isolation: isolate !important;
+          overflow: hidden !important;
+          width: 40px !important;
+          min-width: 40px !important;
+          height: 40px !important;
+          min-height: 40px !important;
+          border: 1px solid rgba(255,255,255,.90) !important;
+          border-radius: 9999px !important;
+          background: linear-gradient(145deg, rgba(246,247,249,.92), rgba(232,234,238,.80) 52%, rgba(218,222,229,.68)) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.98), inset 0 -1px 0 rgba(255,255,255,.44), 0 4px 14px rgba(28,39,58,.105) !important;
+          -webkit-backdrop-filter: blur(22px) saturate(190%) !important;
+          backdrop-filter: blur(22px) saturate(190%) !important;
+        }
+        .scessaai-app-root .scessaai-logo-sidebar-trigger::before {
+          content: "";
+          position: absolute;
+          inset: 1px;
+          z-index: 0;
+          border-radius: inherit;
+          pointer-events: none;
+          background: linear-gradient(160deg, rgba(255,255,255,.70), rgba(255,255,255,.16) 46%, transparent 78%);
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-logo-sidebar-trigger {
+          border-color: rgba(255,255,255,.18) !important;
+          background: linear-gradient(145deg, rgba(76,77,86,.88), rgba(43,44,52,.82) 54%, rgba(26,27,33,.86)) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.23), inset 0 -1px 0 rgba(255,255,255,.06), 0 5px 16px rgba(0,0,0,.30) !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-logo-sidebar-trigger::before {
+          background: linear-gradient(160deg, rgba(255,255,255,.27), rgba(255,255,255,.08) 46%, transparent 78%);
+        }
+        .scessaai-app-root .scessaai-logo-sidebar-trigger > img {
+          position: relative !important;
+          z-index: 1 !important;
+          transition: opacity 140ms ease, transform 140ms ease !important;
+        }
+
+        /* Plus and microphone use the same always-visible liquid-glass finish.
+           The glass belongs to each complete circular button, not just hover. */
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-composer-plus,
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-dictate {
+          position: relative !important;
+          isolation: isolate !important;
+          overflow: hidden !important;
+          width: 36px !important;
+          min-width: 36px !important;
+          height: 36px !important;
+          min-height: 36px !important;
+          border: 1px solid rgba(255,255,255,.92) !important;
+          border-radius: 9999px !important;
+          background: linear-gradient(145deg, rgba(245,246,248,.94), rgba(232,234,238,.84) 52%, rgba(215,220,228,.72)) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.98), inset 0 -1px 0 rgba(255,255,255,.54), 0 4px 14px rgba(28,39,58,.12) !important;
+          -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.04) !important;
+          backdrop-filter: blur(22px) saturate(195%) brightness(1.04) !important;
+          transition: filter 160ms ease, box-shadow 160ms ease, transform 160ms ease !important;
+        }
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-composer-plus::before,
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-dictate::before {
+          content: "";
+          position: absolute;
+          inset: 1px;
+          z-index: 0;
+          border-radius: inherit;
+          pointer-events: none;
+          background: linear-gradient(160deg, rgba(255,255,255,.62), rgba(255,255,255,.14) 45%, transparent 76%);
+        }
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-composer-plus > img,
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-dictate > img {
+          position: relative !important;
+          z-index: 1 !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-composer .scessaai-chat-composer-plus,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-composer .scessaai-chat-dictate {
+          border-color: rgba(255,255,255,.18) !important;
+          background: linear-gradient(145deg, rgba(76,77,86,.88), rgba(43,44,52,.82) 54%, rgba(26,27,33,.86)) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.23), inset 0 -1px 0 rgba(255,255,255,.06), 0 5px 16px rgba(0,0,0,.30) !important;
+          -webkit-backdrop-filter: blur(24px) saturate(185%) !important;
+          backdrop-filter: blur(24px) saturate(185%) !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-composer .scessaai-chat-composer-plus::before,
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-composer .scessaai-chat-dictate::before {
+          background: linear-gradient(160deg, rgba(255,255,255,.27), rgba(255,255,255,.08) 45%, transparent 76%);
+        }
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-composer-plus:active,
+        .scessaai-app-root .scessaai-chat-composer .scessaai-chat-dictate:active {
+          transform: translateY(1px) scale(.97) !important;
+        }
+        @media (hover: hover) and (pointer: fine) {
+          .scessaai-app-root .scessaai-chat-composer .scessaai-chat-composer-plus:hover,
+          .scessaai-app-root .scessaai-chat-composer .scessaai-chat-dictate:hover {
+            filter: brightness(1.035) saturate(1.08) !important;
+          }
+        }
+
+
+        /* Consistent hand cursor on every interactive control across ChatScreen. */
+        .scessaai-app-root button:not(:disabled),
+        .scessaai-app-root a[href],
+        .scessaai-app-root [role="button"]:not([aria-disabled="true"]),
+        .scessaai-app-root [role="menuitem"]:not([aria-disabled="true"]),
+        .scessaai-app-root [role="option"]:not([aria-disabled="true"]),
+        .scessaai-app-root summary,
+        .scessaai-app-root select,
+        .scessaai-app-root label[for],
+        .scessaai-app-root input[type="checkbox"],
+        .scessaai-app-root input[type="radio"],
+        .scessaai-app-root input[type="range"] {
+          cursor: pointer !important;
+        }
+        .scessaai-app-root button:disabled,
+        .scessaai-app-root [aria-disabled="true"] {
+          cursor: not-allowed !important;
+        }
+
+        /* The conversation title is always a visible pill on desktop and mobile. */
+        .scessaai-app-root .scessaai-chat-title-pill {
+          display: inline-flex !important;
+          align-items: center !important;
+          height: 40px !important;
+          min-height: 40px !important;
+          max-width: min(42vw, 420px) !important;
+          padding: 0 14px !important;
+          border: 1px solid rgba(0,0,0,.105) !important;
+          border-radius: 9999px !important;
+          background: rgba(128,128,128,.085) !important;
+          color: inherit !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.48) !important;
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+        }
+        .scessaai-app-root[data-scessaai-appearance="dark"] .scessaai-chat-title-pill {
+          border-color: rgba(255,255,255,.13) !important;
+          background: rgba(255,255,255,.075) !important;
+          box-shadow: inset 0 1px 0 rgba(255,255,255,.08) !important;
+        }
+        .scessaai-app-root .scessaai-chat-title-input {
+          height: 40px !important;
+          min-height: 40px !important;
+          border-radius: 9999px !important;
+          transition: width 200ms cubic-bezier(.2,.75,.25,1), border-color 160ms ease, box-shadow 160ms ease !important;
+        }
       `}</style>
+      {settingsNavigationPending ? (
+        <div
+          className="fixed inset-0 z-[2500] flex h-dvh min-h-dvh w-full items-center justify-center"
+          style={{ backgroundColor: appearance === "dark" ? "#09090b" : "#ffffff" }}
+          role="status"
+          aria-label="Opening Settings"
+        >
+          <ScessaLogoLoader theme={appearance} label="Opening Settings" size={72} />
+        </div>
+      ) : null}
 </main>
   );
 }
