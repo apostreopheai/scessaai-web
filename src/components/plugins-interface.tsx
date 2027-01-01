@@ -1550,7 +1550,7 @@ const PLUGINS_INTERFACE_THEME_CSS = String.raw`
   .plugins-interface-root .plugins-workspace-content {
     padding-right: 14px !important;
     padding-left: 14px !important;
-    padding-top: 18px !important;
+    padding-top: 82px !important;
     padding-bottom: 32px !important;
   }
   .plugins-interface-root .plugins-search-sticky {

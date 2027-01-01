@@ -196,11 +196,11 @@ export default function ProjectsInterface({ onBack }: ProjectsInterfaceProps) {
   return (
     <main
       data-scessaai-projects-theme={theme}
-      className={`relative flex h-full min-h-0 w-full flex-col overflow-y-auto transition-colors duration-200 ${
+      className={`relative flex h-full min-h-0 w-full flex-col overflow-x-hidden overflow-y-auto transition-colors duration-200 ${
         dark ? "bg-[#09090b] text-neutral-100" : "bg-white text-neutral-900"
       }`}
     >
-      <div className="mx-auto flex min-h-full w-full max-w-[1440px] flex-1 flex-col px-6 pb-10 pt-8 sm:px-8 sm:pt-10 lg:px-10">
+      <div className="mx-auto flex min-h-full w-full max-w-[1440px] flex-1 flex-col px-4 pb-10 pt-8 max-sm:pt-[88px] sm:px-8 sm:pt-10 lg:px-10">
         <header className="flex shrink-0 items-center justify-between gap-4">
           <h1 className="text-[25px] font-semibold tracking-[-0.045em] sm:text-[30px]">
             Projects
@@ -333,7 +333,7 @@ export default function ProjectsInterface({ onBack }: ProjectsInterfaceProps) {
 
       {createSheetOpen ? (
         <div
-          className="fixed inset-0 z-[180] flex items-center justify-center bg-black/30 px-4 py-6 backdrop-blur-[3px]"
+          className="fixed inset-0 z-[180] flex items-center justify-center overflow-y-auto bg-black/30 px-4 py-4 backdrop-blur-[3px] sm:py-6"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
               setCreateSheetOpen(false);
@@ -345,7 +345,7 @@ export default function ProjectsInterface({ onBack }: ProjectsInterfaceProps) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="create-project-title"
-            className={`w-full max-w-[480px] rounded-[28px] border p-6 shadow-[0_24px_80px_rgba(0,0,0,0.18)] sm:p-7 ${
+            className={`my-auto w-full max-w-[480px] max-h-[calc(100dvh-32px)] overflow-y-auto rounded-[28px] border p-5 shadow-[0_24px_80px_rgba(0,0,0,0.18)] sm:p-7 ${
               dark
                 ? "border-white/[0.10] bg-[#18181b] text-neutral-100"
                 : "border-black/[0.08] bg-white text-neutral-900"

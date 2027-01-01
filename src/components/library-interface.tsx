@@ -285,7 +285,20 @@ const LIBRARY_LAYOUT_CSS = String.raw`
 
 @container library-workspace (max-width: 520px) {
   .scessaai-library-root .library-workspace-content {
-    padding: 18px 14px 32px !important;
+    padding: 74px 14px 32px !important;
+  }
+  .scessaai-library-root .library-category-toolbar-row {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .scessaai-library-root .library-category-nav {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 100%;
+  }
+  .scessaai-library-root .library-toolbar-actions {
+    margin-left: auto;
+    max-width: 100%;
   }
   .scessaai-library-root .library-search-sticky {
     margin-right: -14px !important;
@@ -301,6 +314,12 @@ const LIBRARY_LAYOUT_CSS = String.raw`
 }
 
 @container library-workspace (max-width: 360px) {
+  .scessaai-library-root .library-category-toolbar-row {
+    row-gap: 8px !important;
+  }
+  .scessaai-library-root .library-toolbar-actions {
+    gap: 4px !important;
+  }
   .scessaai-library-root .library-workspace-content {
     padding-right: 10px !important;
     padding-left: 10px !important;

@@ -761,11 +761,11 @@ export default function ImageInterface({ onBack }: ImageInterfaceProps) {
       data-scessaai-image-theme={theme}
       style={rootStyle}
       aria-busy={openingLoaderVisible}
-      className={`relative min-h-full w-full overflow-y-auto transition-colors duration-200 ${
+      className={`relative min-h-full w-full overflow-x-hidden overflow-y-auto transition-colors duration-200 ${
         dark ? "bg-[#09090b] text-neutral-100" : "bg-white text-neutral-900"
       }`}
     >
-      <div className="mx-auto w-full max-w-[1440px] px-5 pb-16 pt-8 sm:px-8 sm:pt-10 lg:px-10">
+      <div className="mx-auto w-full max-w-[1440px] px-5 pb-16 pt-8 max-sm:pt-[60px] sm:px-8 sm:pt-10 lg:px-10">
         <header className="mb-6 flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-[25px] font-semibold tracking-[-0.045em] sm:text-[30px]">
@@ -1002,7 +1002,7 @@ export default function ImageInterface({ onBack }: ImageInterfaceProps) {
             style={{ animation: "scessaImagesLogoSpin 3200ms linear infinite" }}
             onError={(event) => {
               event.currentTarget.onerror = null;
-              event.currentTarget.src = "/icons/scessa-logo-black.svg";
+              event.currentTarget.src = "/icons/scessa-logo.svg";
               event.currentTarget.style.filter = dark ? "brightness(0) invert(1)" : "none";
             }}
           />
