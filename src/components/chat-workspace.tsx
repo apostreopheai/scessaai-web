@@ -1129,8 +1129,24 @@ function SidebarIconButton({
 export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: () => void }) {
   const router = useRouter();
 
-  // Viewport-level tooltips are not clipped by sidebar or scrolling containers.
+  // Viewport-level tooltips are desktop-only. Touch/mobile layouts never show tooltips.
   useEffect(() => {
+    const tooltipMedia = window.matchMedia("(max-width: 767px), (hover: none), (pointer: coarse)");
+    const clearNativeTitles = (root: ParentNode) => {
+      const candidates: HTMLElement[] = [];
+      if (root instanceof HTMLElement && root.hasAttribute("title")) candidates.push(root);
+      root.querySelectorAll<HTMLElement>("[title]").forEach((element) => candidates.push(element));
+      candidates.forEach((element) => {
+        const title = (element.getAttribute("title") || "").trim();
+        if (title && !element.hasAttribute("data-scessaai-tooltip")) {
+          element.setAttribute("data-scessaai-tooltip", title);
+        }
+        element.removeAttribute("title");
+      });
+    };
+
+    if (tooltipMedia.matches) clearNativeTitles(document);
+
     const floatingTooltip = document.createElement("div");
     floatingTooltip.className = "scessaai-floating-tooltip";
     floatingTooltip.setAttribute("role", "tooltip");
@@ -1148,6 +1164,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       floatingTooltip.textContent = "";
     };
     const showTooltip = (button: HTMLButtonElement) => {
+      if (tooltipMedia.matches) return hideTooltip();
       const label = (button.getAttribute("data-scessaai-tooltip") || button.getAttribute("aria-label") || button.getAttribute("title") || "").trim();
       if (!label) return hideTooltip();
       if (!button.hasAttribute("data-scessaai-tooltip")) button.setAttribute("data-scessaai-tooltip", label);
@@ -1204,6 +1221,32 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     const onFocusIn = (event: Event) => { const b = findButton(event.target); if (b) showTooltip(b); };
     const onFocusOut = (event: Event) => { if (findButton(event.target)) hideTooltip(); };
     const reposition = () => { if (activeButton?.isConnected) showTooltip(activeButton); else hideTooltip(); };
+    const titleObserver = new MutationObserver((records) => {
+      if (!tooltipMedia.matches) return;
+      records.forEach((record) => {
+        if (record.type === "childList") {
+          record.addedNodes.forEach((node) => {
+            if (node instanceof HTMLElement) clearNativeTitles(node);
+          });
+        } else if (record.target instanceof HTMLElement) {
+          clearNativeTitles(record.target);
+        }
+      });
+    });
+    titleObserver.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["title"],
+    });
+    const handleTooltipModeChange = () => {
+      if (tooltipMedia.matches) {
+        hideTooltip();
+        clearNativeTitles(document);
+      }
+    };
+    tooltipMedia.addEventListener("change", handleTooltipModeChange);
+
     document.addEventListener("pointerover", onPointerOver, true);
     document.addEventListener("pointerout", onPointerOut, true);
     document.addEventListener("focusin", onFocusIn, true);
@@ -1217,6 +1260,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       document.removeEventListener("focusout", onFocusOut, true);
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
+      tooltipMedia.removeEventListener("change", handleTooltipModeChange);
+      titleObserver.disconnect();
       floatingTooltip.remove();
     };
   }, []);
@@ -1284,6 +1329,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   }, []);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const mobileSidebarTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [activeView, setActiveView] = useState<"chat" | "images" | "plugins" | "library" | "projects">("chat");
 
   // Keep the existing ChatScreen shell and switch only the content view + URL.
@@ -1410,6 +1456,8 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const [switchAccountsOpen, setSwitchAccountsOpen] = useState(false);
   const [accountSwitching, setAccountSwitching] = useState(false);
   const [addAccountLoading, setAddAccountLoading] = useState(false);
+  const [addAccountLimitSheetOpen, setAddAccountLimitSheetOpen] = useState(false);
+  const [selectedAddAccountLogoutUid, setSelectedAddAccountLogoutUid] = useState("");
   const [logoutLoading, setLogoutLoading] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [logoutError, setLogoutError] = useState("");
@@ -1705,6 +1753,18 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     let cancelled = false;
     let timer: number | null = null;
 
+    const removeRevokedAccountFromLocalList = () => {
+      setStoredAccounts((previous) => {
+        const next = previous.filter((account) => account.uid !== user.uid);
+        try {
+          localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
+        } catch {
+          // The current browser will still leave the revoked session.
+        }
+        return next;
+      });
+    };
+
     const checkCurrentSession = async () => {
       const sessionReference = getAccountSessionReference(user.uid, activeAuthAppName);
       if (!sessionReference) return;
@@ -1721,12 +1781,14 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           cache: "no-store",
         });
         const payload = await response.json().catch(() => ({})) as { code?: string };
+        if (cancelled) return;
 
         if (
           response.status === 401 &&
           ["ACCOUNT_SESSION_REVOKED", "ACCOUNT_SESSION_EXPIRED", "ACCOUNT_SESSION_NOT_FOUND", "ACCOUNT_SESSION_REQUIRED"].includes(payload.code || "")
         ) {
           clearAccountSessionReference(user.uid, activeAuthAppName);
+          removeRevokedAccountFromLocalList();
           await signOut(activeAuth).catch(() => undefined);
           window.dispatchEvent(new CustomEvent("scessaai:logout", {
             detail: { authAppName: activeAuthAppName },
@@ -1748,6 +1810,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         const code = (error as Error & { code?: string })?.code;
         if (!cancelled && (code === "ACCOUNT_SESSION_REVOKED" || code === "ACCOUNT_SESSION_EXPIRED")) {
           clearAccountSessionReference(user.uid, activeAuthAppName);
+          removeRevokedAccountFromLocalList();
           await signOut(activeAuth).catch(() => undefined);
           window.dispatchEvent(new CustomEvent("scessaai:logout", {
             detail: { authAppName: activeAuthAppName },
@@ -1931,6 +1994,75 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       return next;
     });
   }, [user, activeAuthAppName]);
+
+  // Reconcile inactive saved accounts against Firebase. A saved row is only
+  // kept while its independent Firebase session can still refresh; this also
+  // removes accounts remotely signed out from another browser.
+  useEffect(() => {
+    if (!user || !authReady || storedAccounts.length === 0) return;
+
+    let cancelled = false;
+    const reconcileSavedAccounts = async () => {
+      const revokedUids = new Set<string>();
+      const revokedAuthCodes = new Set([
+        "auth/user-token-expired",
+        "auth/invalid-user-token",
+        "auth/user-disabled",
+        "auth/user-not-found",
+        "auth/id-token-revoked",
+      ]);
+
+      for (const account of storedAccounts) {
+        if (cancelled || account.uid === user.uid) continue;
+
+        const appName = account.authAppName || (
+          auth.currentUser?.uid === account.uid
+            ? DEFAULT_AUTH_APP_NAME
+            : createAccountAuthAppName(account.uid)
+        );
+        const accountAuth = getAuthForAppName(appName);
+
+        let accountUser: User | null = null;
+        try {
+          accountUser = await waitForInitialAuthUser(accountAuth);
+        } catch {
+          continue;
+        }
+
+        if (!accountUser || accountUser.uid !== account.uid) {
+          revokedUids.add(account.uid);
+          continue;
+        }
+
+        try {
+          await getIdToken(accountUser, true);
+        } catch (refreshError) {
+          const code = (refreshError as { code?: string })?.code || "";
+          if (revokedAuthCodes.has(code)) {
+            await signOut(accountAuth).catch(() => undefined);
+            revokedUids.add(account.uid);
+          }
+        }
+      }
+
+      if (cancelled || revokedUids.size === 0) return;
+
+      setStoredAccounts((previous) => {
+        const next = previous.filter((account) => !revokedUids.has(account.uid));
+        try {
+          localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
+        } catch {
+          // The in-memory account list is still reconciled for this page.
+        }
+        return next;
+      });
+    };
+
+    void reconcileSavedAccounts();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, authReady, storedAccounts]);
 
   // --------------------------------------------------
   // Close popovers when clicking outside
@@ -3413,6 +3545,120 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   // independently through that account's own Firebase ID token.
   // --------------------------------------------------
 
+  const getKnownAccounts = (): StoredAccount[] => {
+    const provider = user?.providerData.find(
+      (item) => item.providerId !== "password" && item.providerId !== "firebase",
+    );
+    const currentAccount: StoredAccount | null = user
+      ? {
+          uid: user.uid,
+          providerId: provider?.providerId ?? "password",
+          displayName: user.displayName ?? "Scessa user",
+          email: user.email ?? "",
+          photoURL: user.photoURL ?? provider?.photoURL ?? null,
+          authAppName: activeAuthAppName,
+        }
+      : null;
+    const combined = currentAccount
+      ? [currentAccount, ...storedAccounts]
+      : [...storedAccounts];
+    return Array.from(
+      new Map(combined.map((account) => [account.uid, account])).values(),
+    ).slice(0, MAX_ACCOUNT_SESSIONS);
+  };
+
+  const beginAdditionalAccountFlow = async (
+    appName: string,
+    recentlySignedOutUid?: string,
+  ) => {
+    if (!appName.startsWith("scessa-account-")) {
+      throw new Error("Could not prepare another account. Please try again.");
+    }
+
+    // The login screen is opened in the existing AppOpeningFlow instance; do
+    // not depend on router navigation or a manual browser refresh.
+    // Firebase's auth observer can briefly retain the signed-out user in React
+    // state. Exclude that exact UID after a successful logout so it cannot be
+    // counted as a third account while the next login screen is being opened.
+    const knownAccounts = getKnownAccounts().filter(
+      (account) => account.uid !== recentlySignedOutUid,
+    );
+    if (knownAccounts.length >= MAX_ACCOUNT_SESSIONS) {
+      throw new Error("Scessa supports up to two accounts on this device. Log out of one account before adding another.");
+    }
+
+    const accountAuth = getAuthForAppName(appName);
+    await setPersistence(accountAuth, browserLocalPersistence);
+    try {
+      sessionStorage.setItem(PENDING_ADDITIONAL_AUTH_APP_STORAGE_KEY, appName);
+    } catch {
+      // The active Auth instance and in-memory event still allow this flow to continue.
+    }
+
+    const currentUrl = new URL(window.location.href);
+    currentUrl.searchParams.set("addAccount", "1");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+    );
+
+    window.dispatchEvent(
+      new CustomEvent("scessaai:add-account", {
+        detail: { authAppName: appName },
+      }),
+    );
+  };
+
+  const activateSavedAccount = async (account: StoredAccount) => {
+    const appName = account.authAppName || (
+      auth.currentUser?.uid === account.uid
+        ? DEFAULT_AUTH_APP_NAME
+        : createAccountAuthAppName(account.uid)
+    );
+    const targetAuth = getAuthForAppName(appName);
+
+    setAccountSwitching(true);
+    setSwitchingAccountName(account.displayName || account.email || "your account");
+
+    try {
+      await setPersistence(targetAuth, browserLocalPersistence);
+      const targetUser = await waitForInitialAuthUser(targetAuth);
+
+      if (!targetUser || targetUser.uid !== account.uid) {
+        throw new Error(
+          `${account.displayName || account.email || "This account"} no longer has an active sign-in session on this device.`,
+        );
+      }
+
+      await getIdToken(targetUser, true);
+
+      const updatedAccount: StoredAccount = { ...account, authAppName: appName };
+      setStoredAccounts((previous) => {
+        const next = [
+          updatedAccount,
+          ...previous.filter((item) => item.uid !== account.uid),
+        ].slice(0, MAX_ACCOUNT_SESSIONS);
+        try {
+          localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
+        } catch {
+          // Firebase Auth persistence remains authoritative if browser storage is unavailable.
+        }
+        return next;
+      });
+
+      pendingSwitchUidRef.current = targetUser.uid;
+      localStorage.setItem(ACTIVE_AUTH_APP_STORAGE_KEY, appName);
+      setActiveAuthAppName(appName);
+      setActiveAuth(targetAuth);
+    } catch (error) {
+      pendingSwitchUidRef.current = null;
+      setAccountSwitching(false);
+      setSwitchingAccountName("");
+      throw error;
+    }
+  };
+
   const handleSwitchAccount = async (account: StoredAccount) => {
     if (accountSwitching || logoutLoading || addAccountLoading) return;
 
@@ -3422,82 +3668,46 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       return;
     }
 
-    // Older account entries may belong to the default Firebase Auth app.
-    // Keep that session mapping when it matches, rather than inventing a
-    // different named app and accidentally losing the user's saved session.
-    const appName = account.authAppName || (
-      auth.currentUser?.uid === account.uid
-        ? DEFAULT_AUTH_APP_NAME
-        : createAccountAuthAppName(account.uid)
-    );
+    setAccountSwitchError("");
+    setSwitchAccountsOpen(false);
+    setProfileMenuOpen(false);
+    setMessageMenuOpen(false);
+    setPlusMenuOpen(false);
+    setModelMenuOpen(false);
 
     try {
-      setAccountSwitchError("");
-      setAccountSwitching(true);
-      setSwitchingAccountName(account.displayName || account.email || "your account");
-      setSwitchAccountsOpen(false);
-      setProfileMenuOpen(false);
-      setMessageMenuOpen(false);
-      setPlusMenuOpen(false);
-      setModelMenuOpen(false);
-
-      const targetAuth = getAuthForAppName(appName);
-      await setPersistence(targetAuth, browserLocalPersistence);
-      const targetUser = await waitForInitialAuthUser(targetAuth);
-
-      if (!targetUser || targetUser.uid !== account.uid) {
-        // A profile row is not proof of an authenticated session. Do not open
-        // the Login Sheet just because the user clicked Switch Account. The
-        // user can explicitly use Add account once to establish this device's
-        // independent Firebase session.
-        setAccountSwitching(false);
-        setSwitchingAccountName("");
-        setAccountSwitchError(
-          `${account.displayName || account.email || "This account"} has no saved sign-in session on this device. Select Add account once to connect it; future switches will be direct.`,
-        );
-        setProfileMenuOpen(true);
-        setSwitchAccountsOpen(true);
-        return;
-      }
-
-      // Verify that Firebase can still refresh this independent account session.
-      // Every backend request is then authenticated with this account's own ID token;
-      // no separate account-switch endpoint is required on the backend.
-      await getIdToken(targetUser, true);
-
-      // Persist the exact Auth app name with this account so the next browser
-      // visit restores the same independent Firebase session.
-      const updatedAccount: StoredAccount = { ...account, authAppName: appName };
-      setStoredAccounts((previous) => {
-        const next = [
-          updatedAccount,
-          ...previous.filter((item) => item.uid !== account.uid),
-        ];
-        try {
-          localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
-        } catch {
-          // Firebase Auth persistence remains authoritative for sign-in state.
-        }
-        return next;
-      });
-
-      pendingSwitchUidRef.current = targetUser.uid;
-      localStorage.setItem(ACTIVE_AUTH_APP_STORAGE_KEY, appName);
-      setActiveAuthAppName(appName);
-      setActiveAuth(targetAuth);
-
-      // Do not close the arc loader on a timer. The active Auth observer above
-      // closes it only after React receives the selected account's real user.
+      await activateSavedAccount(account);
     } catch (error) {
-      console.error("ScessaAI account switch failed:", error);
-      pendingSwitchUidRef.current = null;
-      setAccountSwitching(false);
-      setSwitchingAccountName("");
-      setAccountSwitchError(
-        error instanceof Error
-          ? error.message
-          : "Could not switch accounts. Please try again.",
-      );
+      console.error("Scessa account switch failed:", error);
+
+      const code = (error as { code?: string })?.code || "";
+      const revokedAuthCodes = new Set([
+        "auth/user-token-expired",
+        "auth/invalid-user-token",
+        "auth/user-disabled",
+        "auth/user-not-found",
+        "auth/id-token-revoked",
+      ]);
+      if (revokedAuthCodes.has(code)) {
+        const appName = account.authAppName || createAccountAuthAppName(account.uid);
+        await signOut(getAuthForAppName(appName)).catch(() => undefined);
+        setStoredAccounts((previous) => {
+          const next = previous.filter((item) => item.uid !== account.uid);
+          try {
+            localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
+          } catch {
+            // Keep the in-memory account list accurate.
+          }
+          return next;
+        });
+        setAccountSwitchError("This account was signed out on another browser and has been removed from this list.");
+      } else {
+        setAccountSwitchError(
+          error instanceof Error
+            ? error.message
+            : "Could not switch accounts. Please try again.",
+        );
+      }
       setProfileMenuOpen(true);
       setSwitchAccountsOpen(true);
     }
@@ -3506,12 +3716,16 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
   const handleAddAccount = async () => {
     if (addAccountLoading || logoutLoading || accountSwitching) return;
 
-    const knownAccountIds = new Set(storedAccounts.map((entry) => entry.uid));
-    if (user?.uid) knownAccountIds.add(user.uid);
-    if (knownAccountIds.size >= MAX_ACCOUNT_SESSIONS) {
-      setAccountSwitchError("You can keep up to two accounts. Remove a saved account before adding another.");
-      setProfileMenuOpen(true);
-      setSwitchAccountsOpen(true);
+    const knownAccounts = getKnownAccounts();
+    if (knownAccounts.length >= MAX_ACCOUNT_SESSIONS) {
+      setAccountSwitchError("");
+      setLogoutError("");
+      // Require an explicit choice between the two saved accounts.
+      setSelectedAddAccountLogoutUid("");
+      setAddAccountLimitSheetOpen(true);
+      setSwitchAccountsOpen(false);
+      setProfileMenuOpen(false);
+      setProfileHelpOpen(false);
       return;
     }
 
@@ -3523,16 +3737,14 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
 
     try {
       const appName = createAccountAuthAppName();
-      const accountAuth = getAuthForAppName(appName);
-      await setPersistence(accountAuth, browserLocalPersistence);
-
-      // The root opening flow reads this name and opens the full-page login UI
-      // on a separate Firebase Auth instance; the current account stays signed in.
-      sessionStorage.setItem(PENDING_ADDITIONAL_AUTH_APP_STORAGE_KEY, appName);
-      router.push("/login?addAccount=1");
+      await beginAdditionalAccountFlow(appName);
     } catch (error) {
       console.error("Could not prepare an additional account session:", error);
-      setAccountSwitchError("Could not prepare another account. Please try again.");
+      setAccountSwitchError(
+        error instanceof Error
+          ? error.message
+          : "Could not prepare another account. Please try again.",
+      );
       setProfileMenuOpen(true);
       setSwitchAccountsOpen(true);
     } finally {
@@ -3550,9 +3762,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     setLogoutConfirmOpen(true);
   };
 
-  const handleLogout = async () => {
-    const targetAccount = logoutTargetAccount;
+  const handleLogout = async (
+    selectedAccount?: StoredAccount,
+    switchToRemainingAfterLogout = false,
+  ) => {
+    const targetAccount = selectedAccount || logoutTargetAccount;
     if (!targetAccount || logoutLoading || addAccountLoading || accountSwitching) return;
+    const accountsBeforeLogout = getKnownAccounts();
 
     setLogoutLoading(true);
     setLogoutError("");
@@ -3561,93 +3777,120 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
     setPlusMenuOpen(false);
     setModelMenuOpen(false);
 
+    const persistRemainingAccounts = () => {
+      const remaining = accountsBeforeLogout
+        .filter((item) => item.uid !== targetAccount.uid)
+        .slice(0, MAX_ACCOUNT_SESSIONS);
+      try {
+        localStorage.setItem("scessa-added-accounts", JSON.stringify(remaining));
+      } catch {
+        // Keep the in-memory account switcher accurate if local storage is unavailable.
+      }
+      setStoredAccounts(remaining);
+      return remaining;
+    };
+
+    const revokeAccountSessionsEverywhere = async (
+      accountUser: User,
+      appName: string,
+    ) => {
+      let sessionReference = getAccountSessionReference(accountUser.uid, appName);
+      if (!sessionReference) {
+        await ensureAccountSession(accountUser, appName, BACKEND_URL);
+        sessionReference = getAccountSessionReference(accountUser.uid, appName);
+      }
+      if (!sessionReference) {
+        throw new Error("Could not verify this account's active Scessa session. Please try again.");
+      }
+
+      const firebaseToken = await getIdToken(accountUser);
+      const response = await fetch(`${BACKEND_URL}/api/auth/sessions/revoke-all`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${firebaseToken}`,
+          "X-Scessa-Session": sessionReference,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        success?: boolean;
+        error?: string;
+      };
+      if (!response.ok || payload.success === false) {
+        throw new Error(payload.error || "Could not sign out this account on every browser.");
+      }
+    };
+
+    const closeAddAccountLimitSheet = () => {
+      setAddAccountLimitSheetOpen(false);
+      setSelectedAddAccountLogoutUid("");
+      setLogoutConfirmOpen(false);
+      setLogoutTargetAccount(null);
+      setLogoutError("");
+    };
+
     try {
       if (targetAccount.uid === user?.uid) {
-        const currentSessionReference = getAccountSessionReference(
-          targetAccount.uid,
-          activeAuthAppName,
-        );
-        if (currentSessionReference && user) {
-          try {
-            const firebaseToken = await getIdToken(user);
-            await fetch(`${BACKEND_URL}/api/auth/sessions/current`, {
-              method: "DELETE",
-              headers: {
-                Authorization: `Bearer ${firebaseToken}`,
-                "X-Scessa-Session": currentSessionReference,
-                Accept: "application/json",
-              },
-              cache: "no-store",
-            });
-          } catch (sessionError) {
-            console.warn("Could not revoke the current server session during sign-out:", sessionError);
-          }
-        }
+        if (!user) throw new Error("The selected account is no longer active.");
+
+        await revokeAccountSessionsEverywhere(user, activeAuthAppName);
         clearAccountSessionReference(targetAccount.uid, activeAuthAppName);
         await signOut(activeAuth);
-        setStoredAccounts((previous) => {
-          const next = previous.filter((item) => item.uid !== targetAccount.uid);
+        const remaining = persistRemainingAccounts();
+
+        setLogoutLoading(false);
+        closeAddAccountLimitSheet();
+
+        if (switchToRemainingAfterLogout && remaining.length > 0) {
           try {
-            localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
-          } catch {
-            // Firebase has already signed out the selected account.
+            await activateSavedAccount(remaining[0]);
+            return;
+          } catch (switchError) {
+            console.error("Could not activate the remaining Scessa account:", switchError);
+            setAccountSwitchError(
+              switchError instanceof Error
+                ? switchError.message
+                : "Could not switch to the remaining account.",
+            );
+            setAccountSwitching(false);
+            setSwitchingAccountName("");
           }
-          return next;
-        });
-        // Only the selected account is signed out; other saved sessions remain.
+        }
+
+        // If there is no remaining authenticated account, return to login.
         window.dispatchEvent(
           new CustomEvent("scessaai:logout", {
             detail: { authAppName: activeAuthAppName },
           }),
         );
-        setLogoutLoading(false);
-        setLogoutConfirmOpen(false);
-        setLogoutTargetAccount(null);
-        setLogoutError("");
         return;
       }
 
-      // Sign out only the selected saved account's independent Firebase Auth session.
+      // Revoke the selected account on every browser, not only this local Auth app.
       const appName = targetAccount.authAppName || createAccountAuthAppName(targetAccount.uid);
       const targetAuth = getAuthForAppName(appName);
       const sessionUser = await waitForInitialAuthUser(targetAuth);
       if (sessionUser?.uid === targetAccount.uid) {
-        const sessionReference = getAccountSessionReference(targetAccount.uid, appName);
-        if (sessionReference) {
-          try {
-            const firebaseToken = await getIdToken(sessionUser);
-            await fetch(`${BACKEND_URL}/api/auth/sessions/current`, {
-              method: "DELETE",
-              headers: {
-                Authorization: `Bearer ${firebaseToken}`,
-                "X-Scessa-Session": sessionReference,
-                Accept: "application/json",
-              },
-              cache: "no-store",
-            });
-          } catch (sessionError) {
-            console.warn("Could not revoke the saved account session during sign-out:", sessionError);
-          }
-        }
+        await revokeAccountSessionsEverywhere(sessionUser, appName);
         clearAccountSessionReference(targetAccount.uid, appName);
         await signOut(targetAuth);
       }
 
-      setStoredAccounts((previous) => {
-        const next = previous.filter((item) => item.uid !== targetAccount.uid);
-        try {
-          localStorage.setItem("scessa-added-accounts", JSON.stringify(next));
-        } catch {
-          // Keep the in-memory account switcher accurate if local storage is unavailable.
-        }
-        return next;
-      });
+      persistRemainingAccounts();
       setLogoutLoading(false);
-      setLogoutConfirmOpen(false);
-      setLogoutTargetAccount(null);
+      closeAddAccountLimitSheet();
+      // When a non-active account is removed, the current account is already
+      // the remaining signed-in account. Keep its workspace open; do not show login.
     } catch (error) {
       console.error("Logout failed:", error);
-      setLogoutError(error instanceof Error ? error.message : "Could not log out. Please try again.");
+      setLogoutError(
+        error instanceof Error
+          ? error.message
+          : "Could not log out. Please try again.",
+      );
       setLogoutLoading(false);
     }
   };
@@ -3801,6 +4044,22 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
       onDragOver={handleAppDragOver}
       onDragLeave={handleAppDragLeave}
       onDrop={handleAppDrop}
+      onTouchStartCapture={(event) => {
+        if (window.innerWidth > 767) return;
+        const touch = event.touches[0];
+        if (touch) mobileSidebarTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+      }}
+      onTouchEndCapture={(event) => {
+        const start = mobileSidebarTouchStartRef.current;
+        mobileSidebarTouchStartRef.current = null;
+        const touch = event.changedTouches[0];
+        if (!start || !touch || window.innerWidth > 767) return;
+        const dx = touch.clientX - start.x;
+        const dy = touch.clientY - start.y;
+        if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+        if (dx > 0 && !sidebarOpen && start.x <= 26) setSidebarOpen(true);
+        else if (dx < 0 && sidebarOpen && start.x <= Math.min(340, window.innerWidth - 24)) setSidebarOpen(false);
+      }}
     >
       <NotificationHost />
 
@@ -5247,20 +5506,24 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             min-width: 0 !important;
             flex: 1 1 auto !important;
             gap: 8px !important;
-            padding-left: 50px !important;
+            padding-left: 0 !important;
           }
           .scessaai-mobile-sidebar-trigger {
             display: inline-flex !important;
-            position: fixed !important;
-            top: max(10px, env(safe-area-inset-top)) !important;
-            left: 12px !important;
-            z-index: 45 !important;
-            width: 42px !important;
-            height: 42px !important;
+            position: static !important;
+            inset: auto !important;
+            z-index: auto !important;
+            width: 38px !important;
+            min-width: 38px !important;
+            height: 38px !important;
+            min-height: 38px !important;
+            flex: 0 0 38px !important;
             align-items: center !important;
             justify-content: center !important;
-            border: 1px solid transparent !important;
-            border-radius: 13px !important;
+            border: 1px solid rgba(128,128,128,.24) !important;
+            border-radius: 12px !important;
+            background: transparent !important;
+            box-shadow: none !important;
             -webkit-tap-highlight-color: transparent;
           }
           .scessaai-app-root[data-scessaai-appearance="light"] .scessaai-mobile-sidebar-trigger {
@@ -5305,6 +5568,22 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             min-width: 36px !important;
             height: 36px !important;
             min-height: 36px !important;
+          }
+          .scessaai-chat-header-actions[data-renaming="true"] { display: none !important; }
+          .scessaai-chat-title-pill {
+            display: inline-flex !important;
+            align-items: center !important;
+            max-width: calc(100vw - 126px) !important;
+            min-height: 34px !important;
+            padding: 0 10px !important;
+            border: 1px solid rgba(128,128,128,.22) !important;
+            border-radius: 11px !important;
+            background: rgba(128,128,128,.07) !important;
+          }
+          .scessaai-chat-title-input {
+            width: min(100%, calc(100vw - 126px)) !important;
+            max-width: calc(100vw - 76px) !important;
+            min-width: 0 !important;
           }
 
           /* Keep every floating sheet inside the mobile viewport. */
@@ -5545,6 +5824,33 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             max-width: 56px !important;
           }
         }
+        /* Floating sheets are viewport overlays. Their presence must never
+           compress the chat toolbar or scale its icon artwork through flex shrink. */
+        .scessaai-app-root .scessaai-chat-header-actions > button,
+        .scessaai-app-root .scessaai-chat-header-actions > div > button,
+        .scessaai-app-root .scessaai-chat-composer-plus,
+        .scessaai-app-root .scessaai-chat-dictate,
+        .scessaai-app-root .scessaai-chat-composer .scessa-multiaction-button,
+        .scessaai-app-root .scessaai-message-action-button {
+          flex-shrink: 0 !important;
+        }
+        .scessaai-app-root .scessaai-chat-header-actions button,
+        .scessaai-app-root .scessaai-chat-composer-controls button,
+        .scessaai-app-root .scessaai-chat-composer-plus,
+        .scessaai-app-root .scessaai-chat-dictate,
+        .scessaai-app-root .scessaai-chat-composer .scessa-multiaction-button {
+          flex-shrink: 0 !important;
+          transform-origin: center !important;
+        }
+        .scessaai-app-root button > img,
+        .scessaai-app-root button > svg,
+        .scessaai-app-root button span > img,
+        .scessaai-app-root button span > svg,
+        .scessaai-app-root .scessaai-sidebar-icon,
+        .scessaai-app-root .scessaai-sidebar-action-icon {
+          flex-shrink: 0 !important;
+        }
+
       `}</style>
 
       <div className="flex h-full w-full overflow-hidden">
@@ -5971,12 +6277,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                       <button
                         type="button"
                         role="menuitem"
-                        disabled={
-                          logoutLoading ||
-                          accountSwitching ||
-                          addAccountLoading ||
-                          new Set([user.uid, ...storedAccounts.map((entry) => entry.uid)]).size >= MAX_ACCOUNT_SESSIONS
-                        }
+                        disabled={logoutLoading || accountSwitching || addAccountLoading}
                         onClick={() => void handleAddAccount()}
                         className="scessaai-profile-menu-item flex h-10 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-left text-[12px] transition-all duration-180 disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -5984,37 +6285,13 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                           <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                         </svg>
                         <span>
-                          {addAccountLoading
-                            ? "Preparing account…"
-                            : new Set([user.uid, ...storedAccounts.map((entry) => entry.uid)]).size >= MAX_ACCOUNT_SESSIONS
-                              ? "Remove an account to add another"
-                              : "Add another account"}
+                          {addAccountLoading ? "Preparing account…" : "Add another account"}
                         </span>
                       </button>
                     </div>
                   )}
                 </div>
 
-                <div className="my-1 border-t border-black/[0.08]" />
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setProfileMenuOpen(false);
-                    setProfileHelpOpen(false);
-                    window.location.assign("/account/sessions");
-                  }}
-                  onMouseEnter={() => setProfileHelpOpen(false)}
-                  onFocus={() => setProfileHelpOpen(false)}
-                  className="scessaai-profile-menu-item flex h-11 w-full items-center gap-3 rounded-[12px] border border-transparent px-3 text-left text-[13px] transition-all duration-180"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-5 w-5 shrink-0" aria-hidden="true">
-                    <rect x="3" y="4" width="18" height="13" rx="2" />
-                    <path d="M8 21h8M12 17v4M7 8h10" strokeLinecap="round" />
-                  </svg>
-                  <span>Account sessions</span>
-                </button>
 
                 <button
                   type="button"
@@ -6140,26 +6417,6 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
           />
         )}
 
-        <button
-          type="button"
-          aria-label="Open navigation sidebar"
-          aria-expanded={sidebarOpen}
-          onClick={() => {
-            setProfileMenuOpen(false);
-            setSidebarOpen(true);
-          }}
-          className="scessaai-mobile-sidebar-trigger"
-        >
-          <Image
-            src="/icons/sidebar.svg"
-            alt=""
-            width={20}
-            height={20}
-            className="scessaai-sidebar-icon h-5 w-5"
-            unoptimized
-          />
-        </button>
-
         {/* MAIN */}
 
         <section className="relative h-full min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -6167,6 +6424,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
             <div className="h-full min-h-0 overflow-y-auto">
               <ImageInterface
                 onBack={() => navigateToView("chat")}
+                onOpenSidebar={() => { setProfileMenuOpen(false); setSidebarOpen(true); }}
                 onGenerationPanelOpen={() => {
                   setSidebarOpen(false);
                   setPlusMenuOpen(false);
@@ -6178,12 +6436,19 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               />
             </div>
           ) : activeView === "projects" ? (
-            <ProjectsInterface onBack={() => navigateToView("chat")} />
+            <ProjectsInterface
+              onBack={() => navigateToView("chat")}
+              onOpenSidebar={() => { setProfileMenuOpen(false); setSidebarOpen(true); }}
+            />
           ) : activeView === "plugins" ? (
-            <PluginsInterface onBack={() => navigateToView("chat")} />
+            <PluginsInterface
+              onBack={() => navigateToView("chat")}
+              onOpenSidebar={() => { setProfileMenuOpen(false); setSidebarOpen(true); }}
+            />
           ) : activeView === "library" ? (
             <LibraryInterface
               onBack={() => navigateToView("chat")}
+              onOpenSidebar={() => { setProfileMenuOpen(false); setSidebarOpen(true); }}
               onOpenStorageSettings={openStorageSettings}
             />
           ) : (
@@ -6195,6 +6460,18 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               style={{ backgroundColor: "transparent", border: 0, boxShadow: "none", color: appearance === "dark" ? "#f4f4f5" : "#171717" }}
             >
               <div className="pointer-events-auto flex min-w-0 max-w-[min(52%,520px)] items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Open navigation sidebar"
+                  aria-expanded={sidebarOpen}
+                  onClick={() => {
+                    setProfileMenuOpen(false);
+                    setSidebarOpen(true);
+                  }}
+                  className="scessaai-mobile-sidebar-trigger h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border border-neutral-200 bg-transparent text-current dark:border-neutral-700"
+                >
+                  <Image src="/icons/sidebar.svg" alt="" width={20} height={20} className="h-5 w-5" unoptimized />
+                </button>
                 {activeChatForHeader ? (
                   editingChatId === activeChatForHeader.id ? (
                   <input
@@ -6214,11 +6491,11 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                         cancelRecentChatRename();
                       }
                     }}
-                    className="h-[36px] w-[min(52vw,360px)] min-w-[120px] rounded-[7px] border border-neutral-300 bg-white px-3 text-[15px] font-semibold text-neutral-900 outline-none focus:border-neutral-500"
+                    className="scessaai-chat-title-input h-[36px] w-[min(52vw,360px)] min-w-[120px] rounded-[7px] border border-neutral-300 bg-white px-3 text-[15px] font-semibold text-neutral-900 outline-none focus:border-neutral-500"
                   />
                 ) : (
                   <span
-                    className="min-w-0 truncate rounded-[8px] text-[15px] font-semibold leading-5 tracking-[-0.01em] outline-none"
+                    className="scessaai-chat-title-pill min-w-0 truncate rounded-[8px] text-[15px] font-semibold leading-5 tracking-[-0.01em] outline-none"
                     onDoubleClick={() => {
                       if (activeChatForHeader) renameRecentChat(activeChatForHeader);
                     }}
@@ -6229,7 +6506,7 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
                 ) : null}
               </div>
 
-              <div className="scessaai-chat-header-actions pointer-events-auto flex shrink-0 items-center gap-3 max-[640px]:gap-1.5">
+              <div data-renaming={activeChatForHeader && editingChatId === activeChatForHeader.id ? "true" : "false"} className="scessaai-chat-header-actions pointer-events-auto flex shrink-0 items-center gap-3 max-[640px]:gap-1.5">
                 <div ref={messageMenuRef} className="relative">
                   <IconButton
                     src="/icons/message.svg"
@@ -7056,6 +7333,141 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
         </section>
 
 
+        {addAccountLimitSheetOpen && (
+          <div
+            className="fixed inset-0 z-[430] flex items-end justify-center bg-black/40 px-0 pb-0 backdrop-blur-[3px] sm:items-center sm:px-4 sm:py-6"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !logoutLoading) {
+                setAddAccountLimitSheetOpen(false);
+                setSelectedAddAccountLogoutUid("");
+                setLogoutError("");
+              }
+            }}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="scessa-add-account-limit-title"
+              className="w-full max-w-[430px] rounded-t-[26px] border px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-5 shadow-[0_18px_70px_rgba(0,0,0,0.28)] sm:rounded-[24px] sm:pb-5"
+              style={{
+                backgroundColor: appearance === "dark" ? "#202024" : "#ffffff",
+                borderColor: appearance === "dark" ? "#44444c" : "#e7e7e7",
+                color: appearance === "dark" ? "#f4f4f5" : "#171717",
+              }}
+            >
+              {logoutLoading ? (
+                <div className="flex flex-col items-center justify-center py-7 text-center" role="status" aria-live="polite">
+                  <ScessaLogoLoader
+                    theme={appearance === "dark" ? "Dark" : "Light"}
+                    label="Logging out of Scessa"
+                    size={78}
+                    className="h-[78px] w-[78px]"
+                  />
+                  <p className="mt-4 text-[14px] font-semibold">Logging out</p>
+                  <p className="mt-1 max-w-[270px] truncate text-[12px] opacity-60">
+                    {getKnownAccounts().find((account) => account.uid === selectedAddAccountLogoutUid)?.email || "Selected account"}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="mb-4">
+                    <h2 id="scessa-add-account-limit-title" className="text-[16px] font-semibold tracking-[-0.02em]">
+                      Add another account
+                    </h2>
+                    <p className="mt-1.5 text-[12px] leading-5 opacity-65">
+                      Choose one account to log out. Scessa will automatically switch to the account that remains signed in.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    {getKnownAccounts().map((account) => {
+                      const selected = account.uid === selectedAddAccountLogoutUid;
+                      return (
+                        <button
+                          key={account.uid}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setSelectedAddAccountLogoutUid(account.uid);
+                            setLogoutError("");
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-3 rounded-[15px] border px-3 py-3 text-left transition-colors"
+                          style={{
+                            backgroundColor: selected
+                              ? appearance === "dark" ? "rgba(255,255,255,0.09)" : "#f3f3f3"
+                              : "transparent",
+                            borderColor: selected
+                              ? appearance === "dark" ? "#777780" : "#b9b9b9"
+                              : appearance === "dark" ? "#3b3b42" : "#e8e8e8",
+                          }}
+                        >
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-neutral-200 text-[12px] font-medium text-neutral-700">
+                            {account.photoURL ? (
+                              <img src={account.photoURL} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                            ) : (
+                              (account.displayName || account.email || "S").slice(0, 1).toUpperCase()
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13px] font-medium">{account.displayName || "Scessa user"}</span>
+                            <span className="mt-0.5 block truncate text-[11px] opacity-60">{account.email || "No email address"}</span>
+                          </span>
+                          <span
+                            className="inline-flex h-8 min-w-[70px] shrink-0 items-center justify-center rounded-full border px-3 text-[11px] font-medium"
+                            style={{
+                              borderColor: appearance === "dark" ? "#55555c" : "#d8d8d8",
+                              backgroundColor: selected
+                                ? appearance === "dark" ? "#f4f4f5" : "#171717"
+                                : "transparent",
+                              color: selected
+                                ? appearance === "dark" ? "#171717" : "#ffffff"
+                                : "inherit",
+                            }}
+                          >
+                            {selected ? "Chosen" : "Choose"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {logoutError ? (
+                    <p role="alert" className="mt-3 text-[12px] leading-5 text-red-500">{logoutError}</p>
+                  ) : null}
+
+                  <div className="mt-5 flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddAccountLimitSheetOpen(false);
+                        setSelectedAddAccountLogoutUid("");
+                        setLogoutError("");
+                      }}
+                      className="h-10 min-w-[92px] cursor-pointer rounded-full border px-4 text-[12px] font-medium opacity-80 transition-colors hover:bg-neutral-100 dark:hover:bg-white/[0.08]"
+                      style={{ borderColor: appearance === "dark" ? "#4a4a52" : "#dedede" }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!selectedAddAccountLogoutUid}
+                      onClick={() => {
+                        const selectedAccount = getKnownAccounts().find(
+                          (account) => account.uid === selectedAddAccountLogoutUid,
+                        );
+                        if (selectedAccount) void handleLogout(selectedAccount, true);
+                      }}
+                      className="h-10 min-w-[112px] cursor-pointer rounded-full bg-neutral-900 px-5 text-[12px] font-medium text-white transition-colors hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
+                    >
+                      Log out
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          </div>
+        )}
+
         {logoutConfirmOpen && (
           <div
             className="fixed inset-0 z-[420] flex items-center justify-center bg-black/35 px-4 py-6 backdrop-blur-[3px]"
@@ -7138,11 +7550,12 @@ export default function ChatWorkspace({ onWorkspaceReady }: { onWorkspaceReady: 
               color: appearance === "dark" ? "#f5f5f5" : "#171717",
             }}
           >
-            <svg className="h-12 w-12 animate-spin" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-              <circle cx="24" cy="24" r="19" stroke="currentColor" strokeOpacity="0.12" strokeWidth="3.5" />
-              <path d="M24 5a19 19 0 0 1 19 19" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
-              <path d="M24 43A19 19 0 0 1 5 24" stroke="currentColor" strokeOpacity="0.32" strokeWidth="3.5" strokeLinecap="round" />
-            </svg>
+            <ScessaLogoLoader
+              theme={appearance === "dark" ? "Dark" : "Light"}
+              label="Switching account"
+              size={82}
+              className="h-[82px] w-[82px]"
+            />
             <div className="text-center">
               <p className="text-[15px] font-medium">Switching account</p>
               <p className="mt-1 text-[13px] opacity-65">{switchingAccountName}</p>

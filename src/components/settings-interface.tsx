@@ -723,6 +723,8 @@ export default function SettingsInterface({
   }, [router]);
   const open = true;
   const [selectedItem, setSelectedItem] = useState(initialSelectedItem);
+  const [settingsMobileNavOpen, setSettingsMobileNavOpen] = useState(false);
+  const settingsTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [settingsSearch, setSettingsSearch] = useState("");
   const [activeSubPage, setActiveSubPage] = useState<"main" | "advanced">("main");
   const [securityPanel, setSecurityPanel] = useState<"overview" | "sessions" | "history">("overview");
@@ -1854,8 +1856,29 @@ export default function SettingsInterface({
 
   useEffect(() => {
     if (!mounted) return;
+
+    const tooltipMedia = window.matchMedia("(max-width: 767px), (hover: none), (pointer: coarse)");
+    const clearTooltips = (root: ParentNode) => {
+      if (root instanceof HTMLElement && root.matches("[title], [data-scessaai-tooltip]")) {
+        root.removeAttribute("title");
+      }
+      root.querySelectorAll<HTMLElement>("[title]").forEach((element) => {
+        const title = (element.getAttribute("title") || "").trim();
+        if (title && !element.hasAttribute("data-scessaai-tooltip")) {
+          element.setAttribute("data-scessaai-tooltip", title);
+        }
+        element.removeAttribute("title");
+      });
+    };
     const applyTooltips = (root: ParentNode) => {
-      root.querySelectorAll<HTMLButtonElement>("button").forEach((element) => {
+      // Touch/mobile layouts do not display hover tooltips or native title hints.
+      if (tooltipMedia.matches) {
+        clearTooltips(root);
+        return;
+      }
+
+      const buttons = root.querySelectorAll<HTMLButtonElement>("button");
+      buttons.forEach((element) => {
         if (element.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) return;
         const label = (element.getAttribute("aria-label") || element.getAttribute("title") || "").trim();
         if (!element.hasAttribute("data-scessaai-tooltip") && !label) return;
@@ -1863,28 +1886,33 @@ export default function SettingsInterface({
         if (element.hasAttribute("title")) element.removeAttribute("title");
       });
     };
+
     applyTooltips(document);
     const observer = new MutationObserver((records) => {
       for (const record of records) {
-        if (record.type === "childList") record.addedNodes.forEach((node) => {
-          if (node instanceof HTMLElement) {
-            if (node.matches("button") && !node.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) {
-              const label = (node.getAttribute("aria-label") || node.getAttribute("title") || "").trim();
-              if (label) { node.setAttribute("data-scessaai-tooltip", label); node.removeAttribute("title"); }
-            }
-            applyTooltips(node);
-          }
-        });
+        if (record.type === "childList") {
+          record.addedNodes.forEach((node) => {
+            if (node instanceof HTMLElement) applyTooltips(node);
+          });
+        }
         if (record.type === "attributes" && record.target instanceof HTMLElement) {
-          const node = record.target;
-          if (node.matches("button") && node.closest('[role="option"], [role="listbox"], [role="menu"], [data-scessaai-no-tooltip]')) continue;
-          const label = (node.getAttribute("aria-label") || node.getAttribute("title") || "").trim();
-          if (label) { node.setAttribute("data-scessaai-tooltip", label); node.removeAttribute("title"); }
+          applyTooltips(record.target.parentElement ?? document);
         }
       }
     });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label", "title"] });
-    return () => observer.disconnect();
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["aria-label", "title", "data-scessaai-tooltip"],
+    });
+
+    const handleTooltipModeChange = () => applyTooltips(document);
+    tooltipMedia.addEventListener("change", handleTooltipModeChange);
+    return () => {
+      observer.disconnect();
+      tooltipMedia.removeEventListener("change", handleTooltipModeChange);
+    };
   }, [mounted]);
 
 
@@ -3722,6 +3750,111 @@ export default function SettingsInterface({
         [data-settings-theme="Dark"] .settings-sidebar-nav::-webkit-scrollbar-thumb {
           background: #52525b;
         }
+        .settings-mobile-sidebar-trigger,
+        .settings-mobile-sidebar-close,
+        .settings-mobile-sidebar-backdrop { display: none; }
+        @media (max-width: 767px), (hover: none), (pointer: coarse) {
+          .scessaai-floating-tooltip,
+          [data-scessaai-tooltip]::before,
+          [data-scessaai-tooltip]::after {
+            display: none !important;
+            visibility: hidden !important;
+            opacity: 0 !important;
+          }
+        }
+        @media (max-width: 767px) {
+          .settings-sidebar {
+            position: fixed !important;
+            top: 0 !important;
+            bottom: 0 !important;
+            left: 0 !important;
+            z-index: 1301 !important;
+            width: min(300px, calc(100vw - 56px)) !important;
+            min-width: min(300px, calc(100vw - 56px)) !important;
+            max-width: min(300px, calc(100vw - 56px)) !important;
+            height: 100dvh !important;
+            max-height: 100dvh !important;
+            border-radius: 0 22px 22px 0 !important;
+            transform: translate3d(-105%, 0, 0);
+            visibility: hidden;
+            pointer-events: none;
+            transition: transform 240ms cubic-bezier(.22,1,.36,1), visibility 240ms;
+            box-shadow: none;
+          }
+          .settings-sidebar[data-settings-mobile-open="true"] {
+            transform: translate3d(0, 0, 0);
+            visibility: visible;
+            pointer-events: auto;
+            box-shadow: 16px 0 42px rgba(0,0,0,.18);
+          }
+          .settings-sidebar > div:first-child { padding: max(18px, env(safe-area-inset-top)) 18px 14px !important; }
+          .settings-sidebar > div:first-child > div { justify-content: flex-start !important; }
+          .settings-sidebar > div:first-child h2 { display: block !important; }
+          .settings-sidebar > div:first-child label { display: flex !important; }
+          .settings-sidebar .settings-sidebar-nav p { display: block !important; }
+          .settings-sidebar .settings-sidebar-nav button { justify-content: flex-start !important; padding-left: 12px !important; padding-right: 12px !important; }
+          .settings-sidebar .settings-sidebar-nav button > span:first-of-type { display: block !important; }
+          .settings-sidebar .settings-sidebar-nav button > span:last-child { display: inline-block !important; }
+          .settings-content > header { padding-left: 14px !important; padding-right: 14px !important; min-height: 68px !important; }
+          .settings-content > header h2 { font-size: 23px !important; }
+          .settings-content > header > div { gap: 9px !important; }
+          .settings-mobile-sidebar-trigger {
+            display: inline-flex !important;
+            position: static !important;
+            top: auto !important;
+            left: auto !important;
+            z-index: auto !important;
+            width: 38px !important;
+            height: 38px !important;
+            flex: 0 0 38px !important;
+            align-items: center !important;
+            justify-content: center !important;
+            border: 1px solid var(--settings-trigger-border) !important;
+            border-radius: 12px !important;
+            color: var(--settings-trigger-foreground) !important;
+            background: var(--settings-trigger-background) !important;
+            box-shadow: none !important;
+            -webkit-tap-highlight-color: transparent;
+          }
+          .settings-content > main { padding: 12px 12px max(20px, env(safe-area-inset-bottom)) !important; }
+          .settings-mobile-sidebar-close {
+            display: inline-flex !important;
+            width: 34px !important;
+            height: 34px !important;
+            flex: 0 0 34px !important;
+            align-items: center !important;
+            justify-content: center !important;
+            margin-left: auto !important;
+            border-radius: 10px !important;
+            color: ${theme === "Dark" ? "#a1a1aa" : "#737373"} !important;
+            background: transparent !important;
+          }
+          .settings-mobile-sidebar-backdrop {
+            display: block !important;
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: 1300 !important;
+            width: 100vw !important;
+            height: 100dvh !important;
+            border: 0 !important;
+            padding: 0 !important;
+            background: rgba(0,0,0,.38) !important;
+            -webkit-tap-highlight-color: transparent;
+          }
+          [data-settings-theme="Dark"] .settings-mobile-sidebar-trigger {
+            --settings-trigger-border: rgba(255,255,255,.12);
+            --settings-trigger-foreground: #f4f4f5;
+            --settings-trigger-background: #17171b;
+          }
+          [data-settings-theme="Light"] .settings-mobile-sidebar-trigger {
+            --settings-trigger-border: #e8e8e8;
+            --settings-trigger-foreground: #171717;
+            --settings-trigger-background: #ffffff;
+          }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .settings-sidebar { transition: none !important; }
+        }
       `}</style>
 
       <section
@@ -3729,23 +3862,45 @@ export default function SettingsInterface({
         aria-label="ScessaAI Settings"
         data-settings-theme={theme}
         style={customStyle}
+        onTouchStart={(event) => {
+          const touch = event.touches[0];
+          if (touch) settingsTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+        }}
+        onTouchEnd={(event) => {
+          const start = settingsTouchStartRef.current;
+          settingsTouchStartRef.current = null;
+          const touch = event.changedTouches[0];
+          if (!start || !touch || window.innerWidth > 767) return;
+          const dx = touch.clientX - start.x;
+          const dy = touch.clientY - start.y;
+          if (Math.abs(dx) < 54 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+          if (dx > 0 && start.x <= 30) setSettingsMobileNavOpen(true);
+          else if (dx < 0 && settingsMobileNavOpen && start.x <= 320) setSettingsMobileNavOpen(false);
+        }}
         className={`flex h-dvh min-h-dvh w-full overflow-hidden ${theme === "Dark" ? "bg-neutral-900 text-neutral-100" : "bg-white text-neutral-900"}`}
       >
-        <aside className={`settings-sidebar flex w-[318px] shrink-0 flex-col overflow-hidden rounded-tr-[24px] rounded-br-[24px] border-r max-sm:w-[60px] ${theme === "Dark" ? "border-neutral-700 bg-neutral-900" : "border-neutral-200 bg-white"}`}>
-          <div className="shrink-0 px-5 pb-4 pt-6 max-sm:flex max-sm:justify-center max-sm:px-2">
-            <div className="flex min-w-0 items-center gap-3 max-sm:justify-center">
+        <aside data-settings-mobile-open={settingsMobileNavOpen ? "true" : "false"} className={`settings-sidebar flex w-[318px] shrink-0 flex-col overflow-hidden rounded-tr-[24px] rounded-br-[24px] border-r ${theme === "Dark" ? "border-neutral-700 bg-neutral-900" : "border-neutral-200 bg-white"}`}>
+          <div className="shrink-0 px-5 pb-4 pt-6">
+            <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 aria-label="Back to chat"
-                title="Back to chat"
                 onClick={closeSettings}
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${theme === "Dark" ? "text-neutral-300 hover:bg-neutral-800" : "text-neutral-600 hover:bg-black/[0.06]"}`}
               >
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></svg>
               </button>
-              <h2 className="text-[27px] font-semibold tracking-[-0.045em] max-sm:hidden">Settings</h2>
+              <h2 className="flex-1 text-[27px] font-semibold tracking-[-0.045em]">Settings</h2>
+              <button
+                type="button"
+                aria-label="Close settings navigation"
+                onClick={() => setSettingsMobileNavOpen(false)}
+                className="settings-mobile-sidebar-close"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m7 7 10 10M17 7 7 17" /></svg>
+              </button>
             </div>
-            <label className={`relative mt-4 flex h-[38px] w-full items-center gap-2 rounded-full border px-3 transition-colors focus-within:border-neutral-400 max-sm:hidden ${theme === "Dark" ? "border-neutral-700 bg-neutral-800" : "border-neutral-200 bg-white"}`}>
+            <label className={`relative mt-4 flex h-[38px] w-full items-center gap-2 rounded-full border px-3 transition-colors focus-within:border-neutral-400 ${theme === "Dark" ? "border-neutral-700 bg-neutral-800" : "border-neutral-200 bg-white"}`}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[14px] w-[14px] shrink-0 text-neutral-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.2 4.2" /></svg>
               <input
                 type="search"
@@ -3770,7 +3925,7 @@ export default function SettingsInterface({
               <p className="px-3 py-4 text-[12px] text-neutral-500">No matching settings found.</p>
             ) : filteredSettingsGroups.map((group) => (
               <div key={group.title} className="mb-5">
-                <p className="mb-2 px-3 text-[10px] font-semibold tracking-[0.12em] text-neutral-400 max-sm:hidden">{group.title}</p>
+                <p className="mb-2 px-3 text-[10px] font-semibold tracking-[0.12em] text-neutral-400">{group.title}</p>
                 <div className="flex flex-col gap-1">
                   {group.items.map((label) => {
                     const selected = selectedItem === label;
@@ -3789,8 +3944,9 @@ export default function SettingsInterface({
                             return;
                           }
                           navigateToSetting(label, "main");
+                          setSettingsMobileNavOpen(false);
                         }}
-                        className={`flex min-h-[40px] w-full items-center gap-3 rounded-full px-3 text-left text-[13px] transition hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 max-sm:justify-center max-sm:px-0 ${label === "Log out" ? (theme === "Dark" ? "text-red-400 hover:bg-red-950/30" : "text-red-600 hover:bg-red-50") : selected ? "font-semibold" : "text-neutral-500 hover:text-neutral-900"}`}
+                        className={`flex min-h-[40px] w-full items-center gap-3 rounded-full px-3 text-left text-[13px] transition hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 ${label === "Log out" ? (theme === "Dark" ? "text-red-400 hover:bg-red-950/30" : "text-red-600 hover:bg-red-50") : selected ? "font-semibold" : "text-neutral-500 hover:text-neutral-900"}`}
                         style={{
                           backgroundColor: selected ? (theme === "Dark" ? "#303036" : "#ffffff") : "transparent",
                           color: selected ? (theme === "Dark" ? "#d4d4d8" : accent) : undefined,
@@ -3798,8 +3954,8 @@ export default function SettingsInterface({
                         }}
                       >
                         <Icon name={label} size={18} />
-                        <span className="truncate max-sm:hidden">{label}</span>
-                        {selected && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full max-sm:hidden" style={{ backgroundColor: theme === "Dark" ? "#a1a1aa" : accent }} />}
+                        <span className="min-w-0 truncate">{label}</span>
+                        {selected && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: theme === "Dark" ? "#a1a1aa" : accent }} />}
                       </button>
                     );
                   })}
@@ -3810,16 +3966,37 @@ export default function SettingsInterface({
 
         </aside>
 
+        {settingsMobileNavOpen ? (
+          <button
+            type="button"
+            aria-label="Close settings navigation"
+            className="settings-mobile-sidebar-backdrop"
+            onClick={() => setSettingsMobileNavOpen(false)}
+          />
+        ) : null}
+
         <div className={`settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${theme === "Dark" ? "bg-neutral-900" : "bg-white"}`}>
           <header className="flex min-h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-6">
-            <div className="flex min-w-0 items-center">
+            <div className="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                aria-label={settingsMobileNavOpen ? "Close settings navigation" : "Open settings navigation"}
+                aria-expanded={settingsMobileNavOpen}
+                onClick={() => setSettingsMobileNavOpen((isOpen) => !isOpen)}
+                className="settings-mobile-sidebar-trigger"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3.5" y="4" width="17" height="16" rx="2.2" />
+                  <path d="M9 4v16" />
+                </svg>
+              </button>
               <h2 className="truncate text-[27px] font-semibold tracking-[-0.045em]">
-                  {selectedItem === "Security" && securityPanel === "sessions"
-                    ? "Account Sessions"
-                    : selectedItem === "Security" && securityPanel === "history"
-                      ? "Login History"
-                      : selectedItem}
-                </h2>
+                {selectedItem === "Security" && securityPanel === "sessions"
+                  ? "Account Sessions"
+                  : selectedItem === "Security" && securityPanel === "history"
+                    ? "Login History"
+                    : selectedItem}
+              </h2>
             </div>
             <button
               type="button"

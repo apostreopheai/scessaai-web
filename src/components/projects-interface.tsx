@@ -10,6 +10,8 @@ import {
   X,
 } from "lucide-react";
 
+const SIDEBAR_SVG = <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[19px] w-[19px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2.2" /><path d="M9 4v16" /></svg>;
+
 type ProjectTheme = "light" | "dark";
 
 type Project = {
@@ -63,9 +65,10 @@ function formatCreatedDate(timestamp: number) {
 
 interface ProjectsInterfaceProps {
   onBack?: () => void;
+  onOpenSidebar?: () => void;
 }
 
-export default function ProjectsInterface({ onBack }: ProjectsInterfaceProps) {
+export default function ProjectsInterface({ onBack, onOpenSidebar }: ProjectsInterfaceProps) {
   const [theme, setTheme] = useState<ProjectTheme>(() => readProjectTheme());
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageReady, setStorageReady] = useState(false);
@@ -200,11 +203,23 @@ export default function ProjectsInterface({ onBack }: ProjectsInterfaceProps) {
         dark ? "bg-[#09090b] text-neutral-100" : "bg-white text-neutral-900"
       }`}
     >
-      <div className="mx-auto flex min-h-full w-full max-w-[1440px] flex-1 flex-col px-4 pb-10 pt-8 max-sm:pt-[88px] sm:px-8 sm:pt-10 lg:px-10">
+      <div className="mx-auto flex min-h-full w-full max-w-[1440px] flex-1 flex-col px-4 pb-10 pt-8 max-sm:pt-8 sm:px-8 sm:pt-10 lg:px-10">
         <header className="flex shrink-0 items-center justify-between gap-4">
-          <h1 className="text-[25px] font-semibold tracking-[-0.045em] sm:text-[30px]">
-            Projects
-          </h1>
+          <div className="flex min-w-0 items-center gap-3">
+            {onOpenSidebar ? (
+              <button
+                type="button"
+                aria-label="Open navigation sidebar"
+                onClick={onOpenSidebar}
+                className={`scessaai-mobile-sidebar-trigger h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border bg-transparent ${dark ? "border-white/15 text-neutral-100" : "border-black/15 text-neutral-800"}`}
+              >
+                {SIDEBAR_SVG}
+              </button>
+            ) : null}
+            <h1 className="text-[25px] font-semibold tracking-[-0.045em] sm:text-[30px]">
+              Projects
+            </h1>
+          </div>
 
           <div className="flex shrink-0 items-center gap-2">
             {onBack && (

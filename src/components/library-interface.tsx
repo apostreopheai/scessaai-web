@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, Search, X } from "lucide-react";
 import TrashInterface from "./trash-interface";
 
+const SIDEBAR_SVG = <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[19px] w-[19px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2.2" /><path d="M9 4v16" /></svg>;
+
 type LibraryDropdown = "filters" | "more" | null;
 type LibraryFilterOption = "Latest" | "By name" | "By size" | "Favourite" | "Uploaded";
 
@@ -31,6 +33,8 @@ const LIBRARY_CATEGORIES: LibraryCategory[] = [
 interface LibraryInterfaceProps {
   /** Optional close handler, matching the Plugins interface shell contract. */
   onBack?: () => void;
+  /** Opens the main application navigation drawer on mobile. */
+  onOpenSidebar?: () => void;
   /** Opens the existing Settings sheet directly on its Storage section. */
   onOpenStorageSettings?: () => void;
 }
@@ -285,7 +289,7 @@ const LIBRARY_LAYOUT_CSS = String.raw`
 
 @container library-workspace (max-width: 520px) {
   .scessaai-library-root .library-workspace-content {
-    padding: 74px 14px 32px !important;
+    padding: 20px 14px 32px !important;
   }
   .scessaai-library-root .library-category-toolbar-row {
     flex-wrap: wrap;
@@ -361,7 +365,7 @@ function getEmptyMessage(category: LibraryCategory, query: string): string {
   return "Your library is empty";
 }
 
-export default function LibraryInterface({ onBack, onOpenStorageSettings }: LibraryInterfaceProps) {
+export default function LibraryInterface({ onBack, onOpenSidebar, onOpenStorageSettings }: LibraryInterfaceProps) {
   const [activeCategory, setActiveCategory] = useState<LibraryCategory>("All");
   const [query, setQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -448,7 +452,12 @@ export default function LibraryInterface({ onBack, onOpenStorageSettings }: Libr
   };
 
   if (showTrash) {
-    return <TrashInterface onBack={() => setShowTrash(false)} />;
+    return (
+      <TrashInterface
+        onBack={() => setShowTrash(false)}
+        onOpenSidebar={onOpenSidebar}
+      />
+    );
   }
 
   return (
@@ -457,13 +466,25 @@ export default function LibraryInterface({ onBack, onOpenStorageSettings }: Libr
       <div className="library-workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:#b8b8b8_transparent] [&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b8b8b8] [&::-webkit-scrollbar-thumb]:hover:bg-[#999999]">
         <div className="library-workspace-content mx-auto min-h-full w-full max-w-[1120px] min-w-0 px-8 pb-12 pt-6 max-sm:px-4 max-sm:pb-10 max-sm:pt-5">
           <header className="flex items-start justify-between gap-4 pb-3">
-            <div className="min-w-0">
-              <h1 className="library-page-title min-w-0 text-[27px] font-semibold tracking-[0.01em] max-sm:text-[24px]">
-                Library
-              </h1>
-              <p className="mt-2.5 max-w-[620px] text-[15px] leading-6 text-[var(--library-muted)]">
-                Access and manage your uploaded and saved files in one place.
-              </p>
+            <div className="flex min-w-0 items-start gap-3">
+              {onOpenSidebar ? (
+                <button
+                  type="button"
+                  aria-label="Open navigation sidebar"
+                  onClick={onOpenSidebar}
+                  className="scessaai-mobile-sidebar-trigger mt-0.5 h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border border-[var(--library-border)] bg-[var(--library-surface)] text-[var(--library-text)]"
+                >
+                  {SIDEBAR_SVG}
+                </button>
+              ) : null}
+              <div className="min-w-0">
+                <h1 className="library-page-title min-w-0 text-[27px] font-semibold tracking-[0.01em] max-sm:text-[24px]">
+                  Library
+                </h1>
+                <p className="mt-2.5 max-w-[620px] text-[15px] leading-6 text-[var(--library-muted)]">
+                  Access and manage your uploaded and saved files in one place.
+                </p>
+              </div>
             </div>
 
             {onBack && (

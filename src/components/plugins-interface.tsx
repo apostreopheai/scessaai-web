@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { backendRequest } from "@/lib/backend-api";
 
+const SIDEBAR_SVG = <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[19px] w-[19px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2.2" /><path d="M9 4v16" /></svg>;
+
 type LegacyPluginCategory =
   | "Productivity" | "Creativity" | "Developer Tools" | "Business & Operations"
   | "Data & Analytics" | "Communication" | "Education & Research" | "Security"
@@ -169,6 +171,7 @@ interface InstalledPluginUpdateResponse {
 }
 interface PluginsInterfaceProps {
   onBack?: () => void;
+  onOpenSidebar?: () => void;
   onPluginAction?: (pluginId: string, action: "add" | "remove") => void;
 }
 interface CustomMcpServer {
@@ -1550,7 +1553,7 @@ const PLUGINS_INTERFACE_THEME_CSS = String.raw`
   .plugins-interface-root .plugins-workspace-content {
     padding-right: 14px !important;
     padding-left: 14px !important;
-    padding-top: 82px !important;
+    padding-top: 20px !important;
     padding-bottom: 32px !important;
   }
   .plugins-interface-root .plugins-search-sticky {
@@ -1811,7 +1814,7 @@ const PLUGINS_INTERFACE_THEME_CSS = String.raw`
 }
 `;
 
-export default function PluginsInterface({ onBack, onPluginAction }: PluginsInterfaceProps) {
+export default function PluginsInterface({ onBack, onOpenSidebar, onPluginAction }: PluginsInterfaceProps) {
   const [plugins, setPlugins] = useState<PluginItem[]>(starterPlugins);
   const [initialLoading, setInitialLoading] = useState(true);
   const [addedPlugins, setAddedPlugins] = useState<string[]>([]);
@@ -2708,9 +2711,21 @@ export default function PluginsInterface({ onBack, onPluginAction }: PluginsInte
                 <div className="flex min-w-0 items-start gap-4">
                   <PluginMark plugin={selectedPlugin} />
                   <div className="min-w-0 flex-1">
-                    <h1 id="plugin-detail-name" className="plugin-detail-name text-[27px] font-semibold tracking-[-0.045em] sm:text-[32px]">
-                      {selectedPlugin.name}
-                    </h1>
+                    <div className="flex min-w-0 items-center gap-3">
+                      {onOpenSidebar ? (
+                        <button
+                          type="button"
+                          aria-label="Open navigation sidebar"
+                          onClick={onOpenSidebar}
+                          className="scessaai-mobile-sidebar-trigger h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border border-current/15 bg-transparent text-current"
+                        >
+                          {SIDEBAR_SVG}
+                        </button>
+                      ) : null}
+                      <h1 id="plugin-detail-name" className="plugin-detail-name min-w-0 text-[27px] font-semibold tracking-[-0.045em] sm:text-[32px]">
+                        {selectedPlugin.name}
+                      </h1>
+                    </div>
                     {selectedPlugin.publisherName && (
                       <p className="mt-1.5 text-[12px] text-neutral-500">By {selectedPlugin.publisherName}</p>
                     )}
@@ -2955,7 +2970,18 @@ export default function PluginsInterface({ onBack, onPluginAction }: PluginsInte
         <div className="plugins-workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:#b8b8b8_transparent] [&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b8b8b8] [&::-webkit-scrollbar-thumb]:hover:bg-[#999999]">
           <div className="plugins-workspace-content mx-auto w-full max-w-[1120px] px-8 pb-12 pt-6 max-sm:px-4 max-sm:pb-10 max-sm:pt-5">
             <header className="plugins-page-header flex items-start justify-between gap-4 pb-2">
-              <div className="min-w-0">
+              <div className="flex min-w-0 items-start gap-3">
+                {onOpenSidebar && !selectedCategory ? (
+                  <button
+                    type="button"
+                    aria-label="Open navigation sidebar"
+                    onClick={onOpenSidebar}
+                    className="scessaai-mobile-sidebar-trigger mt-0.5 h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border border-current/15 bg-transparent text-current"
+                  >
+                    {SIDEBAR_SVG}
+                  </button>
+                ) : null}
+                <div className="min-w-0">
                 {selectedCategory ? (
                   <div className="flex min-h-10 min-w-0 items-center gap-3">
                     <button
@@ -2999,6 +3025,7 @@ export default function PluginsInterface({ onBack, onPluginAction }: PluginsInte
                     </p>
                   </>
                 )}
+                </div>
               </div>
 
               <div className="plugins-page-actions flex shrink-0 items-center gap-2 pt-0.5">
@@ -3059,12 +3086,26 @@ export default function PluginsInterface({ onBack, onPluginAction }: PluginsInte
                 aria-labelledby="plugins-category-title"
                 data-category-domain={getCategoryDomain(selectedCategory)}
               >
-                <h1 id="plugins-category-title" className="plugins-page-title text-[27px] font-semibold tracking-[-0.045em] text-[#181818] max-sm:text-[24px]">
-                  {selectedCategory}
-                </h1>
-                <p className="plugins-page-subtitle mt-1.5 max-w-[760px] text-[15px] leading-6 text-neutral-500">
-                  {categoryDescriptions[selectedCategory]}
-                </p>
+                <div className="flex min-w-0 items-start gap-3">
+                  {onOpenSidebar ? (
+                    <button
+                      type="button"
+                      aria-label="Open navigation sidebar"
+                      onClick={onOpenSidebar}
+                      className="scessaai-mobile-sidebar-trigger mt-0.5 h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border border-current/15 bg-transparent text-current"
+                    >
+                      {SIDEBAR_SVG}
+                    </button>
+                  ) : null}
+                  <div className="min-w-0">
+                    <h1 id="plugins-category-title" className="plugins-page-title text-[27px] font-semibold tracking-[-0.045em] text-[#181818] max-sm:text-[24px]">
+                      {selectedCategory}
+                    </h1>
+                    <p className="plugins-page-subtitle mt-1.5 max-w-[760px] text-[15px] leading-6 text-neutral-500">
+                      {categoryDescriptions[selectedCategory]}
+                    </p>
+                  </div>
+                </div>
               </section>
             )}
 
