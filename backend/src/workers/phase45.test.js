@@ -23,6 +23,18 @@ const smokeSource = fs.readFileSync(
   path.resolve(__dirname, 'phase45-smoke.js'),
   'utf8'
 );
+const storageRouteSource = fs.readFileSync(
+  path.resolve(__dirname, '../routes/storage.js'),
+  'utf8'
+);
+const storageContractSource = fs.readFileSync(
+  path.resolve(__dirname, '../lib/storage-contract.js'),
+  'utf8'
+);
+const storageWorkerSource = fs.readFileSync(
+  path.resolve(__dirname, 'storage-job-handlers.js'),
+  'utf8'
+);
 
 const EXPECTED_EVENTS = [
   'scessaai.settings.saved',
@@ -57,7 +69,9 @@ test('server mounts webhook routes before 404 and smoke selects its isolated hea
   assert.notEqual(mountPosition, -1);
   assert.notEqual(notFoundPosition, -1);
   assert.ok(mountPosition < notFoundPosition);
-  assert.ok(workerSource.includes('if (!modulePath) return;'));
+  assert.ok(workerSource.includes("registerJobHandler('storage.object.delete'"));
+  assert.ok(workerSource.includes("queueNames.add('storage')"));
+  assert.ok(workerSource.includes('if (hasCustomHandlers)'));
   assert.ok(smokeSource.includes("path.resolve(__dirname, 'job-handlers.js')"));
 
   const result = await handlers['system.health_check']({
@@ -97,4 +111,28 @@ test('webhook endpoint IPv4 validation blocks special-use and non-routable range
   ]) {
     assert.equal(isPublicIPv4(address), false, `${address} should be rejected`);
   }
+});
+
+
+test('Phase 47.5 storage routes use registry RPCs and enqueue deletion instead of deleting inline', () => {
+  assert.ok(serverSource.includes('createStorageRouter({'));
+  assert.ok(storageRouteSource.includes("'ecosystem_register_storage_object'"));
+  assert.ok(storageRouteSource.includes("'ecosystem_request_storage_object_deletion'"));
+  assert.ok(storageRouteSource.includes("jobType: 'storage.object.delete'"));
+  assert.ok(storageRouteSource.includes("queueName: 'storage'"));
+  assert.doesNotMatch(storageRouteSource, /storage\.from\([^)]*\)\s*\.remove/);
+  for (const product of ['air', 'wager', 'ginger', 'stitchlabs', 'apostrophe360']) {
+    assert.match(storageContractSource, new RegExp(`${product}: Object\.freeze`));
+  }
+  assert.ok(storageWorkerSource.includes("'ecosystem_confirm_storage_object_deletion'"));
+  assert.ok(storageWorkerSource.includes('.remove([registry.object_name])'));
+});
+
+
+test('CORS allows credentials only for configured frontend origins', () => {
+  assert.match(serverSource, /cors\(\{[\s\S]*?credentials:\s*true/);
+  assert.ok(serverSource.includes('"http://localhost:3000"'));
+  assert.ok(serverSource.includes('"https://scessa.vercel.app"'));
+  assert.ok(serverSource.includes('process.env.FRONTEND_ORIGIN'));
+  assert.doesNotMatch(serverSource, /origin:\s*["']\*["']/);
 });

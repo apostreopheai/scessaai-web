@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 const https = require("node:https");
 const dns = require("node:dns").promises;
 const net = require("node:net");
+const { createPinnedIPv4Lookup } = require("./pinned-dns-lookup");
 
 const ALLOWED_EVENTS = new Set([
   "scessaai.settings.saved",
@@ -192,9 +193,7 @@ function postPinnedJson(target, address, body) {
           "content-length": rawBody.length,
           "user-agent": "ApostropheAI-Webhook-Verifier/1.0",
         },
-        lookup: (_hostname, _options, callback) => {
-          callback(null, address, 4);
-        },
+        lookup: createPinnedIPv4Lookup(address),
       },
       (response) => {
         response.on("data", (chunk) => {

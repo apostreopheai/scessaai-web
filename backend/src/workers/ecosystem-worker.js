@@ -503,10 +503,12 @@ function registerJobHandler(jobType, handler) {
 }
 
 function loadConfiguredJobHandlers() {
-  const modulePath = process.env.ECOSYSTEM_JOB_HANDLERS_MODULE;
+  // The storage lifecycle handler is a dedicated built-in queue consumer.
+  // It is registered without enabling unrelated/default job types.
+  const { createStorageDeletionHandler } = require('./storage-job-handlers');
+  registerJobHandler('storage.object.delete', createStorageDeletionHandler());
 
-  // Do not register the smoke-test handler implicitly in production. With no
-  // configured handlers, the background-job queue remains safely paused.
+  const modulePath = process.env.ECOSYSTEM_JOB_HANDLERS_MODULE;
   if (!modulePath) return;
 
   const resolvedPath = path.isAbsolute(modulePath)
@@ -514,7 +516,6 @@ function loadConfiguredJobHandlers() {
     : path.resolve(process.cwd(), modulePath);
 
   const exported = require(resolvedPath);
-
   const handlers = exported && exported.handlers
     ? exported.handlers
     : exported;
@@ -530,13 +531,14 @@ function loadConfiguredJobHandlers() {
   }
 }
 
-async function withJobTimeout(handler, job, timeoutMs) {
+async function withJobTimeout(handler, job, timeoutMs, supabase) {
   const controller = new AbortController();
   let timeout;
 
   try {
     return await Promise.race([
       Promise.resolve().then(() => handler({
+        supabase,
         id: job.job_id,
         productId: job.product_id,
         jobType: job.job_type,
@@ -608,7 +610,7 @@ async function processOneJob(supabase, job, timeoutMs) {
   }
 
   try {
-    const result = await withJobTimeout(handler, job, timeoutMs);
+    const result = await withJobTimeout(handler, job, timeoutMs, supabase);
 
     const normalized =
       result === undefined || result === null ? {} : result;
@@ -650,7 +652,11 @@ async function processOneJob(supabase, job, timeoutMs) {
 }
 
 async function processBackgroundJobs(supabase, workerId) {
-  if (jobHandlers.size === 0) {
+  const hasStorageHandler = jobHandlers.has('storage.object.delete');
+  const hasCustomHandlers = Array.from(jobHandlers.keys())
+    .some((jobType) => jobType !== 'storage.object.delete');
+
+  if (!hasStorageHandler && !hasCustomHandlers) {
     if (!warnedNoJobHandlers) {
       process.stdout.write(
         '[worker] background-job queue paused: no job handlers are registered.\n'
@@ -662,45 +668,58 @@ async function processBackgroundJobs(supabase, workerId) {
     return;
   }
 
-  const jobs = await rpc(
-    supabase,
-    'ecosystem_claim_background_jobs',
-    {
-      p_worker_id: workerId,
-      p_queue_name:
-        process.env.ECOSYSTEM_JOB_QUEUE_NAME || 'default',
-      p_batch_size: positiveInt(
-        process.env.ECOSYSTEM_JOB_BATCH_SIZE,
-        10,
-        100
-      ),
-      p_lease_seconds: DEFAULT_LEASE_SECONDS,
+  // Keep storage lifecycle work isolated from other product/background jobs.
+  // The general queue is claimed only when a separate custom handler module
+  // has been explicitly configured, preserving the previous pause behavior.
+  const storageOnly =
+    String(process.env.ECOSYSTEM_WORKER_STORAGE_ONLY).toLowerCase() === 'true';
+  const queueNames = new Set();
+  if (hasStorageHandler) queueNames.add('storage');
+  if (hasCustomHandlers) {
+    if (!storageOnly) {
+      queueNames.add(process.env.ECOSYSTEM_JOB_QUEUE_NAME || 'default');
     }
-  );
-
-  if (!Array.isArray(jobs) || jobs.length === 0) return;
+  }
 
   const concurrency = positiveInt(
     process.env.ECOSYSTEM_JOB_CONCURRENCY,
     3,
     20
   );
-
   const timeoutMs = positiveInt(
     process.env.ECOSYSTEM_JOB_TIMEOUT_MS,
     15000,
     60000
   );
 
-  await mapConcurrent(jobs, concurrency, async (job) => {
-    try {
-      await processOneJob(supabase, job, timeoutMs);
-    } catch (error) {
-      process.stderr.write(
-        `[worker] job completion error ${job.job_id}: ${error.message}\n`
-      );
-    }
-  });
+  for (const queueName of queueNames) {
+    const jobs = await rpc(
+      supabase,
+      'ecosystem_claim_background_jobs',
+      {
+        p_worker_id: workerId,
+        p_queue_name: queueName,
+        p_batch_size: positiveInt(
+          process.env.ECOSYSTEM_JOB_BATCH_SIZE,
+          10,
+          100
+        ),
+        p_lease_seconds: DEFAULT_LEASE_SECONDS,
+      }
+    );
+
+    if (!Array.isArray(jobs) || jobs.length === 0) continue;
+
+    await mapConcurrent(jobs, concurrency, async (job) => {
+      try {
+        await processOneJob(supabase, job, timeoutMs);
+      } catch (error) {
+        process.stderr.write(
+          `[worker] job completion error ${job.job_id}: ${error.message}\n`
+        );
+      }
+    });
+  }
 }
 
 async function processEventOutbox(supabase, workerId) {
@@ -933,6 +952,16 @@ async function processWebhookDeliveries(supabase, workerId) {
 
 async function runWorkerCycle(supabase, workerId) {
   await processBackgroundJobs(supabase, workerId);
+
+  // A storage-only pass deliberately leaves the event outbox and webhook
+  // delivery queues untouched. This is useful for isolated storage lifecycle
+  // verification while unrelated ecosystem events are pending.
+  if (
+    String(process.env.ECOSYSTEM_WORKER_STORAGE_ONLY).toLowerCase() === 'true'
+  ) {
+    return;
+  }
+
   await processEventOutbox(supabase, workerId);
   await processWebhookDeliveries(supabase, workerId);
 }

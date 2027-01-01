@@ -12,6 +12,8 @@ const {
   decryptWebhookSecret,
   encryptWebhookSecret,
   isPublicIPv4,
+  registerJobHandler,
+  runWorkerCycle,
   validateWebhookUrl,
 } = require('./ecosystem-worker');
 
@@ -86,4 +88,32 @@ test('IPv4 validation rejects private, loopback, link-local and reserved ranges'
   assert.equal(isPublicIPv4('169.254.169.254'), false);
   assert.equal(isPublicIPv4('192.168.1.1'), false);
   assert.equal(isPublicIPv4('203.0.113.10'), false);
+});
+
+test('storage-only worker cycle claims only the storage queue and leaves outbox/webhooks untouched', async () => {
+  const previousMode = process.env.ECOSYSTEM_WORKER_STORAGE_ONLY;
+  process.env.ECOSYSTEM_WORKER_STORAGE_ONLY = 'true';
+
+  const calls = [];
+  const supabase = {
+    rpc: async (name, args) => {
+      calls.push({ name, args });
+      return { data: [], error: null };
+    },
+  };
+
+  try {
+    registerJobHandler('storage.object.delete', async () => ({ ok: true }));
+    await runWorkerCycle(supabase, 'storage-only-test-worker');
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].name, 'ecosystem_claim_background_jobs');
+    assert.equal(calls[0].args.p_queue_name, 'storage');
+  } finally {
+    if (previousMode === undefined) {
+      delete process.env.ECOSYSTEM_WORKER_STORAGE_ONLY;
+    } else {
+      process.env.ECOSYSTEM_WORKER_STORAGE_ONLY = previousMode;
+    }
+  }
 });

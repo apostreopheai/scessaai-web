@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * Built-in handlers are intentionally limited to a non-mutating health check.
- * Product-specific handlers should be added in a separately reviewed module.
+ * Explicitly configured built-in handler for operational smoke checks.
+ * The storage deletion handler is registered by ecosystem-worker.js on its
+ * dedicated queue and is intentionally not part of the general queue module.
  */
 async function healthCheck({ payload, signal } = {}) {
   if (signal?.aborted) {
