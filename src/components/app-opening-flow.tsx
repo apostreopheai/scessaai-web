@@ -12,7 +12,7 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   signInWithCustomToken,
-  signInWithRedirect,
+  signInWithPopup,
   setPersistence,
   signOut,
   TwitterAuthProvider,
@@ -22,7 +22,11 @@ import {
 import { getApps, initializeApp } from "firebase/app";
 import { auth } from "@/lib/firebase";
 import ScessaLogoLoader from "@/components/scessaai-logo-loader";
-import { ensureAccountSession, getAccountSessionReference } from "@/lib/account-sessions";
+import {
+  clearAccountSessionReference,
+  ensureAccountSession,
+  getAccountSessionReference,
+} from "@/lib/account-sessions";
 
 const BACKEND_URL =
   process.env.NEXT_PUBLIC_BACKEND_URL ||
@@ -573,6 +577,22 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           sessionErrorCode === "ACCOUNT_SESSION_REVOKED" ||
           sessionErrorCode === "ACCOUNT_SESSION_EXPIRED"
         ) {
+          clearAccountSessionReference(user.uid, selectedAppName);
+          try {
+            const rawAccounts = localStorage.getItem("scessa-added-accounts");
+            const parsed: unknown = rawAccounts ? JSON.parse(rawAccounts) : [];
+            const remaining = Array.isArray(parsed)
+              ? parsed.filter(
+                  (entry) =>
+                    Boolean(entry) &&
+                    typeof entry === "object" &&
+                    (entry as { uid?: unknown }).uid !== user.uid,
+                )
+              : [];
+            localStorage.setItem("scessa-added-accounts", JSON.stringify(remaining));
+          } catch {
+            // The account is still signed out even when local storage is unavailable.
+          }
           await signOut(instance).catch(() => undefined);
           setCurrentUser(null);
           setAccount(null);
@@ -628,8 +648,61 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
       ]).then(() => setFlowStage("login"));
     };
 
+    const handleAddAccountFlow = (event: Event) => {
+      const detail = (event as CustomEvent<{ authAppName?: string }>).detail;
+      const appName =
+        typeof detail?.authAppName === "string" && detail.authAppName.startsWith("scessa-account-")
+          ? detail.authAppName
+          : "";
+      if (!appName) return;
+
+      // This signal replaces router.push()/manual refresh. Keep the one-time
+      // marker in the URL so a genuine page refresh can restore this same flow.
+      const currentUrl = new URL(window.location.href);
+      currentUrl.searchParams.set("addAccount", "1");
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+      );
+      try {
+        sessionStorage.setItem(PENDING_ADDITIONAL_AUTH_APP_STORAGE_KEY, appName);
+      } catch {
+        // The named Firebase Auth instance remains available in this page session.
+      }
+
+      const additionalAuth = getAuthForAppName(appName);
+      authAppNameRef.current = appName;
+      setAuthInstance(additionalAuth);
+      setCurrentUser(null);
+      setAccount(null);
+      setUserSettings({});
+      setWorkspaceReady(false);
+      setWorkspaceLoaderFading(false);
+      setLoginError("");
+      setBusyProvider("");
+      setProviderRedirectLoading(false);
+      setEmailBusy(false);
+      setLoginMode("providers");
+      setEmail("");
+      setOtp("");
+      setFlowError("");
+      setLoaderLabel("Preparing another account sign-in");
+      setFlowStage("loader");
+      // A bounded transition keeps this event-driven path responsive even if
+      // an SVG preload is delayed by the browser cache or a network condition.
+      void Promise.allSettled([
+        preloadLoaderLogo(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 520)),
+      ]).then(() => setFlowStage("login"));
+    };
+
     window.addEventListener("scessaai:logout", handleAppLogout);
-    return () => window.removeEventListener("scessaai:logout", handleAppLogout);
+    window.addEventListener("scessaai:add-account", handleAddAccountFlow);
+    return () => {
+      window.removeEventListener("scessaai:logout", handleAppLogout);
+      window.removeEventListener("scessaai:add-account", handleAddAccountFlow);
+    };
   }, [setFlowStage]);
 
   useEffect(() => {
@@ -702,14 +775,17 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           // without an existing signed-in account, keep the normal Cloudflare
           // entry protection in place.
           let hasExistingPrimarySession = false;
+          let existingPrimaryUser: User | null = null;
           try {
             const activeAppName =
               localStorage.getItem(ACTIVE_AUTH_APP_STORAGE_KEY) || DEFAULT_AUTH_APP_NAME;
             const primaryAuth = getAuthForAppName(activeAppName);
             await setPersistence(primaryAuth, browserLocalPersistence);
-            hasExistingPrimarySession = Boolean(await waitForInitialAuthUser(primaryAuth));
+            existingPrimaryUser = await waitForInitialAuthUser(primaryAuth);
+            hasExistingPrimarySession = Boolean(existingPrimaryUser);
           } catch {
             hasExistingPrimarySession = false;
+            existingPrimaryUser = null;
           }
           if (!hasExistingPrimarySession && !hasRecentTurnstileVerification()) {
             setFlowStage("cloudflare");
@@ -739,11 +815,16 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
           // Guard direct /login?addAccount=1 navigation as well as the UI button.
           try {
             const saved = JSON.parse(localStorage.getItem("scessa-added-accounts") || "[]");
-            const savedCount = Array.isArray(saved)
-              ? new Set(saved.filter((entry) => entry && typeof entry.uid === "string").map((entry) => entry.uid)).size
-              : 0;
-            if (savedCount >= 2) {
-              setFlowError("Scessa supports up to two signed-in accounts on this device. Remove an account before adding another.");
+            const knownAccountIds = new Set<string>(
+              Array.isArray(saved)
+                ? saved
+                    .filter((entry) => entry && typeof entry.uid === "string")
+                    .map((entry) => entry.uid as string)
+                : [],
+            );
+            if (existingPrimaryUser?.uid) knownAccountIds.add(existingPrimaryUser.uid);
+            if (knownAccountIds.size >= 2) {
+              setFlowError("Scessa supports up to two accounts on this device. Log out of one of the saved accounts before adding another.");
               setFlowStage("error");
               return;
             }
@@ -971,10 +1052,11 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
 
   const handleProviderSignIn = async (providerName: "Google" | "GitHub" | "X") => {
     if (busyProvider || !authInstance) return;
+
     setBusyProvider(providerName);
     setLoginError("");
+
     try {
-      await setPersistence(authInstance, browserLocalPersistence);
       const provider =
         providerName === "Google"
           ? new GoogleAuthProvider()
@@ -982,17 +1064,22 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
             ? new GithubAuthProvider()
             : new TwitterAuthProvider();
 
-      // Let the provider button's spoke spinner be visible before showing
-      // the full-page, theme-aware Scessa loader during the redirect hand-off.
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
-      setProviderRedirectLoading(true);
-      await new Promise<void>((resolve) =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
-      );
+      // Ask Google to show its own account chooser rather than relying on a
+      // previously selected Google identity.
+      if (providerName === "Google") {
+        provider.setCustomParameters({ prompt: "select_account" });
+      }
 
-      // Always leave Scessa and open the provider's own full-page sign-in page.
-      // The result is recovered with getRedirectResult() when Scessa loads again.
-      await signInWithRedirect(authInstance, provider);
+      // Auth persistence is already configured when this Auth instance is
+      // selected during app initialization (including named account sessions).
+      // Start the popup immediately in the click handler so the browser does
+      // not treat it as an unsolicited popup after an awaited operation.
+      const popupRequest = signInWithPopup(authInstance, provider);
+      setProviderRedirectLoading(true);
+
+      const credential = await popupRequest;
+      setProviderRedirectLoading(false);
+      await completeSignIn(credential.user);
     } catch (error) {
       setProviderRedirectLoading(false);
       setBusyProvider("");
@@ -1301,7 +1388,7 @@ export default function AppOpeningFlow({ children }: AppOpeningFlowProps) {
     return (
       <>
         <main className={`scessaai-login-page fixed inset-0 z-[500] flex min-h-[100dvh] flex-col md:flex-row md:overflow-hidden ${isDarkTheme ? "bg-[#050608] text-neutral-100" : "bg-white text-neutral-950"}`}>
-          <div className="relative h-[23dvh] min-h-[150px] w-full shrink-0 overflow-hidden md:hidden">
+          <div className="relative mx-3 mt-3 h-[23dvh] min-h-[150px] max-h-[240px] w-[calc(100%-24px)] shrink-0 overflow-hidden rounded-[24px] md:hidden">
             <SpaceScene />
           </div>
           <section className={`scessaai-login-panel relative z-10 flex min-h-0 w-full flex-1 shrink-0 flex-col justify-center overflow-y-auto rounded-r-[28px] rounded-l-none px-7 py-8 md:w-[440px] md:flex-none md:rounded-r-[30px] md:rounded-l-none md:px-10 md:py-9 lg:w-[470px] xl:w-[500px] ${panelClass}`}>

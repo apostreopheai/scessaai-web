@@ -33,6 +33,7 @@ export type TrashItem = {
 
 interface TrashInterfaceProps {
   onBack?: () => void;
+  onOpenSidebar?: () => void;
   items?: TrashItem[];
   onRestore?: (item: TrashItem) => void;
   onDeletePermanently?: (item: TrashItem) => void;
@@ -248,8 +249,11 @@ function formatDeletedDate(value: string): string {
   }).format(date);
 }
 
+const SIDEBAR_SVG = <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[19px] w-[19px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="2.2" /><path d="M9 4v16" /></svg>;
+
 export default function TrashInterface({
   onBack,
+  onOpenSidebar,
   items = [],
   onRestore,
   onDeletePermanently,
@@ -306,8 +310,18 @@ export default function TrashInterface({
                   <li aria-hidden="true" className="trash-muted shrink-0">
                     <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
                   </li>
-                  <li aria-current="page" className="min-w-0 truncate font-semibold text-[var(--trash-text)]">
-                    Trash
+                  <li aria-current="page" className="flex min-w-0 items-center gap-2 truncate font-semibold text-[var(--trash-text)]">
+                    {onOpenSidebar ? (
+                      <button
+                        type="button"
+                        aria-label="Open navigation sidebar"
+                        onClick={onOpenSidebar}
+                        className="scessaai-mobile-sidebar-trigger h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border border-[var(--trash-border)] bg-[var(--trash-surface)] text-[var(--trash-text)]"
+                      >
+                        {SIDEBAR_SVG}
+                      </button>
+                    ) : null}
+                    <span className="min-w-0 truncate">Trash</span>
                   </li>
                 </ol>
               </nav>
