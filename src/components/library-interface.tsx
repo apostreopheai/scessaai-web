@@ -467,20 +467,23 @@ export default function LibraryInterface({ onOpenSidebar, onOpenStorageSettings 
         @media (max-width: 767px) {
           .scessaai-library-root .library-menu-popover {
             position: fixed !important;
-            left: 12px !important;
+            left: auto !important;
             right: 12px !important;
             top: auto !important;
             bottom: calc(82px + env(safe-area-inset-bottom)) !important;
-            width: auto !important;
-            max-width: min(360px, calc(100vw - 24px)) !important;
-            max-height: calc(100dvh - 110px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
-            margin-inline: auto !important;
+            width: max-content !important;
+            min-width: 184px !important;
+            max-width: calc(100vw - 24px) !important;
+            height: max-content !important;
+            max-height: min(54dvh, calc(100dvh - 110px - env(safe-area-inset-top) - env(safe-area-inset-bottom))) !important;
+            margin: 0 !important;
             overflow-x: hidden !important;
             overflow-y: auto !important;
             overscroll-behavior: contain !important;
             box-sizing: border-box !important;
             z-index: 150 !important;
           }
+          .scessaai-library-root .library-menu-item { flex: 0 0 auto !important; min-height: 40px !important; height: auto !important; white-space: nowrap !important; }
         }
       `}</style>
       <div className="library-workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:#b8b8b8_transparent] [&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b8b8b8] [&::-webkit-scrollbar-thumb]:hover:bg-[#999999]">

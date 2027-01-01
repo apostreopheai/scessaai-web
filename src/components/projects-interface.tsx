@@ -205,11 +205,14 @@ export default function ProjectsInterface({ onOpenSidebar }: ProjectsInterfacePr
     >
       <style jsx global>{`
         @media (max-width: 767px) {
+          [data-scessaai-projects-theme], [data-scessaai-projects-theme] * { scrollbar-width:none !important; -ms-overflow-style:none !important; }
+          [data-scessaai-projects-theme] *::-webkit-scrollbar { display:none !important; width:0 !important; height:0 !important; }
           [data-scessaai-projects-theme] [role="dialog"] {
             box-sizing: border-box !important;
             width: calc(100vw - 24px) !important;
             max-width: calc(100vw - 24px) !important;
             max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            height: max-content !important;
             overflow-x: hidden !important;
             overflow-y: auto !important;
             overscroll-behavior: contain !important;

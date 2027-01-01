@@ -289,6 +289,12 @@ export default function TrashInterface({
   return (
     <main className="scessaai-trash-root relative flex h-full min-h-0 w-full min-w-0 select-none flex-col overflow-hidden">
       <style>{TRASH_CSS}</style>
+      <style jsx global>{`
+        @media (max-width: 767px) {
+          .scessaai-trash-root, .scessaai-trash-root * { scrollbar-width:none !important; -ms-overflow-style:none !important; }
+          .scessaai-trash-root *::-webkit-scrollbar { display:none !important; width:0 !important; height:0 !important; }
+        }
+      `}</style>
       <div className="trash-workspace-scroll min-h-0 flex-1">
         <div className="trash-workspace-content mx-auto min-h-full w-full max-w-[1120px] min-w-0 px-8 pb-12 pt-6 max-sm:px-4 max-sm:pb-10 max-sm:pt-5">
           <header className="pb-3">

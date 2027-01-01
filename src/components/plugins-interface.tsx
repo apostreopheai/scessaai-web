@@ -2688,9 +2688,21 @@ export default function PluginsInterface({ onOpenSidebar, onPluginAction }: Plug
       <style>{PLUGINS_INTERFACE_THEME_CSS}</style>
       <style jsx global>{`
         @media (max-width: 767px) {
+          .plugins-interface-root, .plugins-interface-root * { scrollbar-width:none !important; -ms-overflow-style:none !important; }
+          .plugins-interface-root *::-webkit-scrollbar { display:none !important; width:0 !important; height:0 !important; }
           .plugins-interface-root [role="menu"],
+          .plugins-interface-root .plugin-detail-more-menu {
+            box-sizing: border-box !important;
+            width: max-content !important;
+            min-width: min(184px, calc(100vw - 24px)) !important;
+            max-width: calc(100vw - 24px) !important;
+            height: max-content !important;
+            max-height: min(66dvh, calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))) !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
           .plugins-interface-root [role="dialog"],
-          .plugins-interface-root .plugin-detail-more-menu,
           .plugins-interface-root .plugin-dialog-panel {
             box-sizing: border-box !important;
             max-width: calc(100vw - 24px) !important;
@@ -2699,6 +2711,7 @@ export default function PluginsInterface({ onOpenSidebar, onPluginAction }: Plug
             overflow-y: auto !important;
             overscroll-behavior: contain !important;
           }
+          .plugins-interface-root [role="menu"] > button { flex:0 0 auto !important; min-height:42px !important; height:auto !important; white-space:normal !important; }
           .plugins-interface-root .plugin-dialog-overlay {
             position: fixed !important;
             inset: 0 !important;
@@ -2718,7 +2731,10 @@ export default function PluginsInterface({ onOpenSidebar, onPluginAction }: Plug
             right: 12px !important;
             top: auto !important;
             bottom: calc(12px + env(safe-area-inset-bottom)) !important;
-            width: auto !important;
+            width: max-content !important;
+            min-width: min(220px, calc(100vw - 24px)) !important;
+            max-width: calc(100vw - 24px) !important;
+            height: max-content !important;
             margin-inline: auto !important;
           }
         }

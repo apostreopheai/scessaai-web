@@ -124,6 +124,9 @@ export default function ScessaLogoLoader({
       className={`inline-flex items-center justify-center ${spinOnHover ? "scessa-logo-loader-hover-spin" : ""} ${className}`.trim()}
       onPointerEnter={startHoverSpin}
       onPointerLeave={stopHoverSpin}
+      onPointerDown={startHoverSpin}
+      onPointerUp={stopHoverSpin}
+      onPointerCancel={stopHoverSpin}
       onFocus={startHoverSpin}
       onBlur={stopHoverSpin}
       role="status"

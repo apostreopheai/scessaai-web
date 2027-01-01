@@ -400,6 +400,7 @@ function TemplateSection({
   const row = useRef<HTMLDivElement | null>(null);
   const drag = useRef<{ pointerId: number; target: HTMLElement; x: number; scroll: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
+  const scrollAnimation = useRef<number | null>(null);
   const [scrollState, setScrollState] = useState({ left: false, right: false });
   const update = useCallback(() => {
     const el = row.current;
@@ -414,9 +415,35 @@ function TemplateSection({
     observer?.observe(el);
     return () => { el.removeEventListener("scroll", update); observer?.disconnect(); };
   }, [templates.length, update]);
-  const scroll = (direction: -1 | 1) => row.current?.scrollBy({ left: direction * Math.max(300, (row.current?.clientWidth || 400) * 0.78), behavior: "smooth" });
+  const scroll = (direction: -1 | 1) => {
+    const element = row.current;
+    if (!element) return;
+    if (scrollAnimation.current !== null) window.cancelAnimationFrame(scrollAnimation.current);
+    const originalScrollBehavior = element.style.scrollBehavior;
+    element.style.scrollBehavior = "auto";
+    const start = element.scrollLeft;
+    const distance = direction * Math.max(260, element.clientWidth * 0.72);
+    const startedAt = performance.now();
+    const duration = 620;
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startedAt) / duration);
+      const eased = progress < 0.5
+        ? 4 * progress * progress * progress
+        : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+      element.scrollLeft = start + distance * eased;
+      if (progress < 1) scrollAnimation.current = window.requestAnimationFrame(tick);
+      else {
+        element.style.scrollBehavior = originalScrollBehavior || "smooth";
+        scrollAnimation.current = null;
+        update();
+      }
+    };
+    scrollAnimation.current = window.requestAnimationFrame(tick);
+  };
   const down = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
+    // Let touch devices use native momentum scrolling; custom pointer dragging is desktop-mouse only.
+    if (event.pointerType !== "mouse") return;
+    if (event.button !== 0) return;
     const target = event.target instanceof HTMLElement ? event.target : event.currentTarget;
     dragged.current = false;
     drag.current = { pointerId: event.pointerId, target, x: event.clientX, scroll: event.currentTarget.scrollLeft, moved: false };
@@ -453,8 +480,8 @@ function TemplateSection({
       </div>
       {templates.length ? (
         <div ref={row} role="region" aria-label={`${title} template previews`}
-          className="flex min-w-0 cursor-grab select-none gap-5 overflow-x-auto overscroll-x-contain snap-x snap-mandatory pb-3 pr-1 active:cursor-grabbing [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          style={{ touchAction: "pan-y", userSelect: "none" }}
+          className="scessaai-image-template-row flex min-w-0 cursor-grab select-none gap-5 overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-smooth pb-3 pr-1 active:cursor-grabbing [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          style={{ touchAction: "pan-x pan-y", userSelect: "none", WebkitOverflowScrolling: "touch", scrollBehavior: "smooth" }}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
           onDragStart={(e) => e.preventDefault()}
           onClickCapture={(e) => { if (dragged.current) { e.preventDefault(); e.stopPropagation(); dragged.current = false; } }}>
@@ -468,7 +495,6 @@ function TemplateSection({
 }
 
 export default function ImageInterface({
-  onBack,
   onOpenSidebar,
   onGenerationPanelOpen,
 }: {
@@ -911,7 +937,97 @@ export default function ImageInterface({
       className={`scessaai-image-workspace min-h-full w-full overflow-y-auto transition-colors duration-200 ${dark ? "bg-[#09090b] text-neutral-100" : "bg-white text-neutral-900"}`}>
       <style jsx global>{`
         @media (max-width: 767px) {
-          .scessaai-image-workspace .scessaai-image-composer-dock { left: 0 !important; width: 100vw !important; }
+          .scessaai-image-workspace,
+          .scessaai-image-workspace * {
+            scrollbar-width: none !important;
+            -ms-overflow-style: none !important;
+          }
+          .scessaai-image-workspace *::-webkit-scrollbar {
+            display: none !important;
+            width: 0 !important;
+            height: 0 !important;
+          }
+          .scessaai-image-template-row {
+            scroll-snap-type: none !important;
+            scroll-behavior: auto !important;
+            -webkit-overflow-scrolling: touch !important;
+            touch-action: pan-x pan-y !important;
+          }
+          .scessaai-image-template-row > * { scroll-snap-align: none !important; }
+          .scessaai-image-workspace [role="menu"],
+          .scessaai-image-workspace [role="dialog"] {
+            box-sizing: border-box !important;
+            width: max-content !important;
+            min-width: min(184px, calc(100vw - 24px)) !important;
+            max-width: calc(100vw - 24px) !important;
+            height: max-content !important;
+            max-height: min(66dvh, calc(100dvh - 130px - env(safe-area-inset-top) - env(safe-area-inset-bottom))) !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          .scessaai-image-workspace [role="dialog"][aria-label="Select image model"] {
+            width: max-content !important;
+            min-width: min(280px, calc(100vw - 24px)) !important;
+            max-width: min(360px, calc(100vw - 24px)) !important;
+            height: min(62dvh, calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom))) !important;
+          }
+          .scessaai-image-workspace .scessaai-image-composer-dock {
+            left: 0 !important;
+            right: 0 !important;
+            width: 100vw !important;
+            max-width: 100vw !important;
+            box-sizing: border-box !important;
+            padding-left: 10px !important;
+            padding-right: 10px !important;
+            padding-bottom: max(10px, env(safe-area-inset-bottom)) !important;
+          }
+          .scessaai-image-workspace .scessaai-image-composer-dock > div {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+          }
+          .scessaai-image-workspace [role="menu"][aria-label="Add to image prompt"] {
+            position: fixed !important;
+            left: 12px !important;
+            right: auto !important;
+            top: auto !important;
+            bottom: calc(100px + env(safe-area-inset-bottom)) !important;
+            width: max-content !important;
+            min-width: 184px !important;
+            max-width: calc(100vw - 24px) !important;
+            height: max-content !important;
+            max-height: calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-y: auto !important;
+            margin: 0 !important;
+            box-sizing: border-box !important;
+          }
+          .scessaai-image-workspace [role="dialog"][aria-label="Select image model"] {
+            position: fixed !important;
+            left: auto !important;
+            right: 12px !important;
+            top: auto !important;
+            bottom: calc(100px + env(safe-area-inset-bottom)) !important;
+            width: max-content !important;
+            min-width: min(280px, calc(100vw - 24px)) !important;
+            max-width: min(360px, calc(100vw - 24px)) !important;
+            max-height: calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            margin: 0 !important;
+            overflow: hidden !important;
+            box-sizing: border-box !important;
+          }
+          .scessaai-image-workspace [role="dialog"][aria-label="Select image model"] > div:last-child {
+            min-height: 0 !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          .scessaai-image-workspace [role="dialog"][aria-label$="template"] {
+            width: calc(100vw - 24px) !important;
+            max-width: calc(100vw - 24px) !important;
+            max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-y: auto !important;
+            box-sizing: border-box !important;
+          }
           .scessaai-image-workspace .scessaai-image-generation-panel {
             top: max(10px, env(safe-area-inset-top)) !important;
             right: 10px !important;
@@ -919,7 +1035,9 @@ export default function ImageInterface({
             left: 10px !important;
             width: auto !important;
             max-width: none !important;
+            max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
             border-radius: 22px !important;
+            box-sizing: border-box !important;
           }
           .scessaai-image-workspace .scessaai-image-generation-reopen {
             top: max(10px, env(safe-area-inset-top)) !important;
@@ -998,11 +1116,6 @@ export default function ImageInterface({
               <p className={`mt-1 max-w-[640px] text-[13px] leading-5 sm:text-[14px] ${dark ? "text-neutral-400" : "text-neutral-500"}`}>Explore creative templates across every category, or revisit your images.</p>
             </div>
           </div>
-          {onBack ? (
-            <button type="button" onClick={onBack} aria-label="Close Create Images" title="Close" className={`-mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${dark ? "border-white/10 bg-[#18181b] text-neutral-300 hover:bg-white/[0.08]" : "border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100"}`}>
-              <X size={18} strokeWidth={1.8} />
-            </button>
-          ) : null}
         </header> : null}
 
         <div className="mb-8 flex w-full flex-col items-start gap-3">
@@ -1194,7 +1307,7 @@ export default function ImageInterface({
             </div>
           ) : null}
           <div
-            className={`rounded-[28px] border shadow-[0_5px_22px_rgba(0,0,0,0.065)] ${dark ? "border-white/[0.09] bg-[#18181b] text-neutral-100" : "border-[#e7e7e7] bg-white text-black"}`}
+            className={`scessaai-image-composer rounded-[28px] border shadow-[0_5px_22px_rgba(0,0,0,0.065)] ${dark ? "border-white/[0.09] bg-[#18181b] text-neutral-100" : "border-[#e7e7e7] bg-white text-black"}`}
           >
             <div
               className="flex flex-col transition-[min-height] duration-300 ease-out"

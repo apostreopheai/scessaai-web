@@ -3889,6 +3889,40 @@ export default function SettingsInterface({
         @media (prefers-reduced-motion: reduce) {
           .settings-sidebar { transition: none !important; }
         }
+        [data-settings-theme] button:has(> svg:only-child),
+        [data-settings-theme] button:has(> img:only-child) {
+          border-radius:9999px !important;
+          border-color:rgba(128,128,128,.24) !important;
+          background:rgba(255,255,255,.40) !important;
+          box-shadow:inset 0 1px 0 rgba(255,255,255,.62), 0 4px 14px rgba(0,0,0,.055) !important;
+          -webkit-backdrop-filter:blur(18px) saturate(180%) !important;
+          backdrop-filter:blur(18px) saturate(180%) !important;
+        }
+        [data-settings-theme="Dark"] button:has(> svg:only-child),
+        [data-settings-theme="Dark"] button:has(> img:only-child) {
+          border-color:rgba(255,255,255,.14) !important;
+          background:rgba(255,255,255,.085) !important;
+          box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 5px 18px rgba(0,0,0,.22) !important;
+        }
+        [data-settings-theme] [role="menu"] button:hover,
+        [data-settings-theme] [role="menuitem"]:hover,
+        [data-settings-theme] button:not(:disabled):active {
+          background-color:rgba(128,128,128,.14) !important;
+          border-color:rgba(128,128,128,.22) !important;
+        }
+        @media (max-width: 767px) {
+          [data-settings-theme], [data-settings-theme] * { scrollbar-width:none !important; -ms-overflow-style:none !important; }
+          [data-settings-theme] *::-webkit-scrollbar { display:none !important; width:0 !important; height:0 !important; }
+          [data-settings-theme] [role="menu"], [data-settings-theme] [role="listbox"] {
+            width:max-content !important; min-width:min(184px,calc(100vw - 24px)) !important;
+            max-width:calc(100vw - 24px) !important; height:max-content !important;
+            max-height:min(66dvh,calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom))) !important;
+            overflow-x:hidden !important; overflow-y:auto !important; overscroll-behavior:contain !important;
+          }
+          [data-settings-theme] [role="menu"] > button, [data-settings-theme] [role="listbox"] > button {
+            flex:0 0 auto !important; min-height:42px !important; height:auto !important; white-space:normal !important;
+          }
+        }
       `}</style>
 
       <section
@@ -3925,14 +3959,6 @@ export default function SettingsInterface({
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></svg>
               </button>
               <h2 className="flex-1 text-[27px] font-semibold tracking-[-0.045em]">Settings</h2>
-              <button
-                type="button"
-                aria-label="Close settings navigation"
-                onClick={() => setSettingsMobileNavOpen(false)}
-                className="settings-mobile-sidebar-close"
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m7 7 10 10M17 7 7 17" /></svg>
-              </button>
             </div>
             <label className={`relative mt-4 flex h-[38px] w-full items-center gap-2 rounded-full border px-3 transition-colors focus-within:border-neutral-400 ${theme === "Dark" ? "border-neutral-700 bg-neutral-800" : "border-neutral-200 bg-white"}`}>
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[14px] w-[14px] shrink-0 text-neutral-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.2 4.2" /></svg>
@@ -4010,7 +4036,7 @@ export default function SettingsInterface({
         ) : null}
 
         <div className={`settings-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${theme === "Dark" ? "bg-neutral-900" : "bg-white"}`}>
-          <header className="flex min-h-[76px] shrink-0 items-center justify-between gap-3 px-4 sm:px-6">
+          <header className="flex min-h-[76px] shrink-0 items-center justify-start gap-3 px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -4032,15 +4058,7 @@ export default function SettingsInterface({
                     : selectedItem}
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={closeSettings}
-              aria-label="Close Settings"
-              title="Close"
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${theme === "Dark" ? "border-[#3f3f46] bg-[#18181b] text-neutral-300 hover:bg-[#303036]" : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"}`}
-            >
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m7 7 10 10M17 7 7 17" /></svg>
-            </button>
+
           </header>
 
           <main className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6">
