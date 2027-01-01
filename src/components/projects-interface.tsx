@@ -68,7 +68,7 @@ interface ProjectsInterfaceProps {
   onOpenSidebar?: () => void;
 }
 
-export default function ProjectsInterface({ onBack, onOpenSidebar }: ProjectsInterfaceProps) {
+export default function ProjectsInterface({ onOpenSidebar }: ProjectsInterfaceProps) {
   const [theme, setTheme] = useState<ProjectTheme>(() => readProjectTheme());
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageReady, setStorageReady] = useState(false);
@@ -203,6 +203,25 @@ export default function ProjectsInterface({ onBack, onOpenSidebar }: ProjectsInt
         dark ? "bg-[#09090b] text-neutral-100" : "bg-white text-neutral-900"
       }`}
     >
+      <style jsx global>{`
+        @media (max-width: 767px) {
+          [data-scessaai-projects-theme] [role="dialog"] {
+            box-sizing: border-box !important;
+            width: calc(100vw - 24px) !important;
+            max-width: calc(100vw - 24px) !important;
+            max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          [data-scessaai-projects-theme] [role="presentation"] {
+            position: fixed !important;
+            inset: 0 !important;
+            overflow-y: auto !important;
+            padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) !important;
+          }
+        }
+      `}</style>
       <div className="mx-auto flex min-h-full w-full max-w-[1440px] flex-1 flex-col px-4 pb-10 pt-8 max-sm:pt-8 sm:px-8 sm:pt-10 lg:px-10">
         <header className="flex shrink-0 items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3">
@@ -222,18 +241,6 @@ export default function ProjectsInterface({ onBack, onOpenSidebar }: ProjectsInt
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Close Projects"
-                title="Close"
-                className={`flex h-10 w-10 items-center justify-center rounded-full border transition-colors ${dark ? "border-[#3f3f46] bg-[#18181b] text-neutral-300 hover:bg-[#303036]" : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100"}`}
-              >
-                <X size={18} strokeWidth={1.8} />
-              </button>
-            )}
-
           {storageReady && projects.length > 0 && !isCreatingProject ? (
             <button
               type="button"

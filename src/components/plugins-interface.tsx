@@ -1814,7 +1814,7 @@ const PLUGINS_INTERFACE_THEME_CSS = String.raw`
 }
 `;
 
-export default function PluginsInterface({ onBack, onOpenSidebar, onPluginAction }: PluginsInterfaceProps) {
+export default function PluginsInterface({ onOpenSidebar, onPluginAction }: PluginsInterfaceProps) {
   const [plugins, setPlugins] = useState<PluginItem[]>(starterPlugins);
   const [initialLoading, setInitialLoading] = useState(true);
   const [addedPlugins, setAddedPlugins] = useState<string[]>([]);
@@ -2686,6 +2686,43 @@ export default function PluginsInterface({ onBack, onOpenSidebar, onPluginAction
   return (
     <main ref={pluginsRootRef} data-theme="light" className="plugins-interface-root relative flex h-full min-h-0 w-full min-w-0 select-none flex-col overflow-hidden bg-[#f7f7f7] text-[#171717]">
       <style>{PLUGINS_INTERFACE_THEME_CSS}</style>
+      <style jsx global>{`
+        @media (max-width: 767px) {
+          .plugins-interface-root [role="menu"],
+          .plugins-interface-root [role="dialog"],
+          .plugins-interface-root .plugin-detail-more-menu,
+          .plugins-interface-root .plugin-dialog-panel {
+            box-sizing: border-box !important;
+            max-width: calc(100vw - 24px) !important;
+            max-height: calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          .plugins-interface-root .plugin-dialog-overlay {
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: 500 !important;
+            align-items: center !important;
+            overflow-y: auto !important;
+            padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) !important;
+          }
+          .plugins-interface-root .plugin-dialog-panel {
+            width: 100% !important;
+            padding: 18px !important;
+            border-radius: 20px !important;
+          }
+          .plugins-interface-root .plugin-detail-more-menu {
+            position: fixed !important;
+            left: 12px !important;
+            right: 12px !important;
+            top: auto !important;
+            bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+            width: auto !important;
+            margin-inline: auto !important;
+          }
+        }
+      `}</style>
       {selectedPlugin ? (
         <section
           className="plugins-detail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto bg-[#f7f7f7] text-[#171717]"
@@ -3066,17 +3103,6 @@ export default function PluginsInterface({ onBack, onOpenSidebar, onPluginAction
                   )}
                 </div>
 
-                {onBack && (
-                  <button
-                    type="button"
-                    onClick={onBack}
-                    aria-label="Close Plugins"
-                    title="Close"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#e5e5e5] bg-white text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-black active:scale-95"
-                  >
-                    <CloseIcon />
-                  </button>
-                )}
               </div>
             </header>
 

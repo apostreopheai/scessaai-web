@@ -365,7 +365,7 @@ function getEmptyMessage(category: LibraryCategory, query: string): string {
   return "Your library is empty";
 }
 
-export default function LibraryInterface({ onBack, onOpenSidebar, onOpenStorageSettings }: LibraryInterfaceProps) {
+export default function LibraryInterface({ onOpenSidebar, onOpenStorageSettings }: LibraryInterfaceProps) {
   const [activeCategory, setActiveCategory] = useState<LibraryCategory>("All");
   const [query, setQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -463,6 +463,26 @@ export default function LibraryInterface({ onBack, onOpenSidebar, onOpenStorageS
   return (
     <main className="scessaai-library-root relative flex h-full min-h-0 w-full min-w-0 select-none flex-col overflow-hidden bg-[var(--library-background)] text-[var(--library-text)]">
       <style>{LIBRARY_LAYOUT_CSS}</style>
+      <style jsx global>{`
+        @media (max-width: 767px) {
+          .scessaai-library-root .library-menu-popover {
+            position: fixed !important;
+            left: 12px !important;
+            right: 12px !important;
+            top: auto !important;
+            bottom: calc(82px + env(safe-area-inset-bottom)) !important;
+            width: auto !important;
+            max-width: min(360px, calc(100vw - 24px)) !important;
+            max-height: calc(100dvh - 110px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            margin-inline: auto !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+            box-sizing: border-box !important;
+            z-index: 150 !important;
+          }
+        }
+      `}</style>
       <div className="library-workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:#b8b8b8_transparent] [&::-webkit-scrollbar]:w-[6px] [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#b8b8b8] [&::-webkit-scrollbar-thumb]:hover:bg-[#999999]">
         <div className="library-workspace-content mx-auto min-h-full w-full max-w-[1120px] min-w-0 px-8 pb-12 pt-6 max-sm:px-4 max-sm:pb-10 max-sm:pt-5">
           <header className="flex items-start justify-between gap-4 pb-3">
@@ -487,17 +507,6 @@ export default function LibraryInterface({ onBack, onOpenSidebar, onOpenStorageS
               </div>
             </div>
 
-            {onBack && (
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Close Library"
-                title="Close"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--library-border)] bg-[var(--library-surface)] text-[var(--library-muted)] transition-colors hover:bg-black/[0.04] hover:text-[var(--library-text)] dark:hover:bg-white/[0.07]"
-              >
-                <X className="h-[17px] w-[17px]" strokeWidth={1.8} />
-              </button>
-            )}
           </header>
 
           <div className="library-search-sticky -mx-8 mt-4 bg-[var(--library-background)]/95 px-8 pb-4 pt-2 backdrop-blur-xl max-sm:-mx-4 max-sm:px-4">

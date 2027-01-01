@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import ScessaLogoLoader from "@/components/scessaai-logo-loader";
 import {
   File,
   FileAudio,
@@ -8,7 +9,6 @@ import {
   FileText,
   FileVideo,
   Folder,
-  ChevronLeft,
   ChevronRight,
   RotateCcw,
   Search,
@@ -121,6 +121,12 @@ const TRASH_CSS = String.raw`
 }
 .scessaai-trash-root .trash-danger-button:hover {
   background: color-mix(in srgb, var(--trash-danger) 15%, var(--trash-surface));
+}
+.scessaai-trash-root .trash-mobile-sidebar-trigger {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--trash-text) !important;
 }
 .scessaai-trash-root .trash-confirm-panel {
   border: 1px solid var(--trash-border);
@@ -261,7 +267,13 @@ export default function TrashInterface({
   onEmptyTrash,
 }: TrashInterfaceProps) {
   const [query, setQuery] = useState("");
+  const [openingLoaderVisible, setOpeningLoaderVisible] = useState(true);
   const [confirmEmpty, setConfirmEmpty] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOpeningLoaderVisible(false), 380);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [pendingDelete, setPendingDelete] = useState<TrashItem | null>(null);
 
   const visibleItems = useMemo(() => {
@@ -280,51 +292,40 @@ export default function TrashInterface({
       <div className="trash-workspace-scroll min-h-0 flex-1">
         <div className="trash-workspace-content mx-auto min-h-full w-full max-w-[1120px] min-w-0 px-8 pb-12 pt-6 max-sm:px-4 max-sm:pb-10 max-sm:pt-5">
           <header className="pb-3">
-            <div className="flex min-w-0 items-center gap-3">
-              {onBack && (
+            <nav aria-label="Breadcrumb" className="mb-3 min-w-0">
+              <ol className="flex min-w-0 items-center gap-2 text-[12px] leading-5">
+                <li className="shrink-0">
+                  {onBack ? (
+                    <button
+                      type="button"
+                      onClick={onBack}
+                      aria-label="Back to Library"
+                      className="trash-muted transition-colors hover:opacity-80"
+                    >
+                      Library
+                    </button>
+                  ) : (
+                    <span className="trash-muted">Library</span>
+                  )}
+                </li>
+                <li aria-hidden="true" className="trash-muted shrink-0">
+                  <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </li>
+                <li aria-current="page" className="min-w-0 truncate font-medium text-[var(--trash-text)]">Trash</li>
+              </ol>
+            </nav>
+            <div className="flex min-w-0 items-center gap-2">
+              {onOpenSidebar ? (
                 <button
                   type="button"
-                  onClick={onBack}
-                  aria-label="Back to Library"
-                  title="Back to Library"
-                  className="trash-outline-button flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors active:scale-95"
+                  aria-label="Open navigation sidebar"
+                  onClick={onOpenSidebar}
+                  className="scessaai-mobile-sidebar-trigger trash-mobile-sidebar-trigger h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--trash-text)] transition-opacity hover:opacity-70 active:scale-95"
                 >
-                  <ChevronLeft className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                  {SIDEBAR_SVG}
                 </button>
-              )}
-              <nav aria-label="Breadcrumb" className="min-w-0">
-                <ol className="flex min-w-0 items-center gap-2 text-[13px] leading-5">
-                  <li className="shrink-0">
-                    {onBack ? (
-                      <button
-                        type="button"
-                        onClick={onBack}
-                        className="trash-muted transition-colors hover:opacity-80"
-                      >
-                        Library
-                      </button>
-                    ) : (
-                      <span className="trash-muted">Library</span>
-                    )}
-                  </li>
-                  <li aria-hidden="true" className="trash-muted shrink-0">
-                    <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  </li>
-                  <li aria-current="page" className="flex min-w-0 items-center gap-2 truncate font-semibold text-[var(--trash-text)]">
-                    {onOpenSidebar ? (
-                      <button
-                        type="button"
-                        aria-label="Open navigation sidebar"
-                        onClick={onOpenSidebar}
-                        className="scessaai-mobile-sidebar-trigger h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[12px] border border-[var(--trash-border)] bg-[var(--trash-surface)] text-[var(--trash-text)]"
-                      >
-                        {SIDEBAR_SVG}
-                      </button>
-                    ) : null}
-                    <span className="min-w-0 truncate">Trash</span>
-                  </li>
-                </ol>
-              </nav>
+              ) : null}
+              <h1 className="trash-page-title min-w-0 truncate text-[27px] font-semibold tracking-[-0.035em] max-sm:text-[24px]">Trash</h1>
             </div>
             <p className="trash-muted mt-2.5 max-w-[620px] text-[15px] leading-6">
               Deleted files stay here until you restore them or permanently delete them.
@@ -457,6 +458,18 @@ export default function TrashInterface({
           </section>
         </div>
       </div>
+
+      {openingLoaderVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="Opening Trash"
+          className="absolute inset-0 z-[200] flex items-center justify-center"
+          style={{ background: "var(--trash-background)" }}
+        >
+          <ScessaLogoLoader label="Opening Trash" size={78} className="h-[78px] w-[78px]" />
+        </div>
+      )}
 
       {showConfirm && (
         <div className="absolute inset-0 z-[100] flex items-center justify-center bg-black/35 p-4" role="presentation" onMouseDown={(event) => {

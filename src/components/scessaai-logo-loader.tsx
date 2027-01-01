@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useId, useState } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 
 type LoaderTheme = "Dark" | "Light" | "dark" | "light" | boolean;
 
@@ -45,6 +45,61 @@ export default function ScessaLogoLoader({
   const pointerClipId = `scessa-loader-pointer-${loaderInstanceId}`;
   const metalGradientId = `scessaai-loader-metal-${loaderInstanceId}`;
   const dark = resolveDarkTheme(theme, detectedDark);
+  const ringRef = useRef<SVGGElement | null>(null);
+  const hoverSpinRef = useRef({ angle: 0, velocity: 0, hovering: false, lastTime: 0 });
+  const animationFrameRef = useRef<number | null>(null);
+  const animateSpinRef = useRef<((time: number) => void) | null>(null);
+
+  useEffect(() => {
+    if (!spinOnHover) return;
+
+    const animate = (time: number) => {
+      const state = hoverSpinRef.current;
+      if (state.lastTime === 0) state.lastTime = time;
+      const delta = Math.min(40, Math.max(0, time - state.lastTime));
+      state.lastTime = time;
+
+      const targetVelocity = 360 / 3200;
+      if (state.hovering) {
+        const blend = 1 - Math.exp(-delta / 100);
+        state.velocity += (targetVelocity - state.velocity) * blend;
+      } else {
+        // Ease the ring down over roughly 1–2 seconds instead of snapping to 0°.
+        state.velocity *= Math.exp(-delta / 620);
+      }
+
+      state.angle += state.velocity * delta;
+      ringRef.current?.setAttribute("transform", `rotate(${state.angle} 628 628)`);
+
+      if (state.hovering || state.velocity > 0.004) {
+        animationFrameRef.current = window.requestAnimationFrame(animate);
+      } else {
+        state.velocity = 0;
+        state.lastTime = 0;
+        animationFrameRef.current = null;
+      }
+    };
+
+    animateSpinRef.current = animate;
+    return () => {
+      if (animationFrameRef.current !== null) window.cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+      animateSpinRef.current = null;
+    };
+  }, [spinOnHover]);
+
+  const startHoverSpin = () => {
+    if (!spinOnHover || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    hoverSpinRef.current.hovering = true;
+    if (animationFrameRef.current === null && animateSpinRef.current) {
+      hoverSpinRef.current.lastTime = 0;
+      animationFrameRef.current = window.requestAnimationFrame(animateSpinRef.current);
+    }
+  };
+
+  const stopHoverSpin = () => {
+    if (spinOnHover) hoverSpinRef.current.hovering = false;
+  };
 
   useLayoutEffect(() => {
     const syncTheme = () => setDetectedDark(readDarkTheme());
@@ -67,6 +122,10 @@ export default function ScessaLogoLoader({
   return (
     <div
       className={`inline-flex items-center justify-center ${spinOnHover ? "scessa-logo-loader-hover-spin" : ""} ${className}`.trim()}
+      onPointerEnter={startHoverSpin}
+      onPointerLeave={stopHoverSpin}
+      onFocus={startHoverSpin}
+      onBlur={stopHoverSpin}
       role="status"
       aria-live="polite"
       aria-label={label}
@@ -92,7 +151,7 @@ export default function ScessaLogoLoader({
             <path d={POINTER_PATH} />
           </clipPath>
         </defs>
-        <g className="scessa-logo-loader-ring">
+        <g ref={ringRef} className="scessa-logo-loader-ring">
           <path
             d={OUTER_BADGE_PATH}
             fill="none"
@@ -125,10 +184,7 @@ export default function ScessaLogoLoader({
           transform-origin: 50% 50%;
           transform-box: view-box;
           animation: ${spinOnHover ? "none" : "scessaLogoLoaderRingSpin 3200ms linear infinite"};
-        }
-        .scessa-logo-loader-hover-spin:hover .scessa-logo-loader-ring,
-        .scessa-logo-loader-hover-spin:focus-visible .scessa-logo-loader-ring {
-          animation: scessaLogoLoaderRingSpin 3200ms linear infinite;
+          will-change: ${spinOnHover ? "transform" : "auto"};
         }
         @keyframes scessaLogoLoaderRingSpin {
           from { transform: rotate(0deg); }

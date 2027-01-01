@@ -955,10 +955,14 @@ export default function SettingsInterface({
     const frame = window.requestAnimationFrame(updateFloatingPosition);
     window.addEventListener("resize", updateFloatingPosition);
     window.addEventListener("scroll", updateFloatingPosition, true);
+    window.visualViewport?.addEventListener("resize", updateFloatingPosition);
+    window.visualViewport?.addEventListener("scroll", updateFloatingPosition);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("resize", updateFloatingPosition);
       window.removeEventListener("scroll", updateFloatingPosition, true);
+      window.visualViewport?.removeEventListener("resize", updateFloatingPosition);
+      window.visualViewport?.removeEventListener("scroll", updateFloatingPosition);
     };
   }, [
     open,
@@ -1045,10 +1049,14 @@ export default function SettingsInterface({
     const frame = window.requestAnimationFrame(updateOptionPosition);
     window.addEventListener("resize", updateOptionPosition);
     window.addEventListener("scroll", updateOptionPosition, true);
+    window.visualViewport?.addEventListener("resize", updateOptionPosition);
+    window.visualViewport?.addEventListener("scroll", updateOptionPosition);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("resize", updateOptionPosition);
       window.removeEventListener("scroll", updateOptionPosition, true);
+      window.visualViewport?.removeEventListener("resize", updateOptionPosition);
+      window.visualViewport?.removeEventListener("scroll", updateOptionPosition);
     };
   }, [floatingOptionMenu]);
 
@@ -3850,6 +3858,32 @@ export default function SettingsInterface({
             --settings-trigger-border: #e8e8e8;
             --settings-trigger-foreground: #171717;
             --settings-trigger-background: #ffffff;
+          }
+          /* All Settings dropdowns and floating panels use the visible mobile viewport. */
+          [data-settings-theme][role="dialog"],
+          [data-settings-theme][role="listbox"] {
+            box-sizing: border-box !important;
+            max-width: calc(100vw - 24px) !important;
+            max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+            overflow-x: hidden !important;
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
+          }
+          [data-settings-theme][role="listbox"] {
+            width: auto !important;
+            min-width: min(180px, calc(100vw - 24px)) !important;
+          }
+          [data-settings-theme][role="dialog"] {
+            margin-inline: 12px !important;
+          }
+          .settings-content [role="dialog"],
+          .settings-content [role="listbox"] {
+            max-width: calc(100vw - 24px) !important;
+            max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+          }
+          .settings-content [role="listbox"] {
+            overflow-y: auto !important;
+            overscroll-behavior: contain !important;
           }
         }
         @media (prefers-reduced-motion: reduce) {
